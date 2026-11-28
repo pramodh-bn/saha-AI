@@ -383,7 +383,7 @@ p{margin:.4rem 0}
           <button data-testid="send-utterance" id="send-utterance" class="send-button">Send &#8594;</button>
         </div>
       </div>
-      <div id="transcript" aria-live="polite" style="margin-top:10px;font-size:9px;max-height:120px;overflow-y:auto"></div>
+      <div id="transcript" aria-live="polite" style="margin-top:10px;font-size:11px;max-height:220px;overflow-y:auto"></div>
     </article>
 
     <!-- Right: Alex body-double -->
@@ -722,16 +722,24 @@ function attachAvatarToDanaColumn() {
   const danaCol = $("dana-col");
   const avatarEl = $("napster-avatar");
   if (avatarEl && danaCol && wrapper) {
-    // Move SDK mount into the practice dana column
-    danaCol.appendChild(avatarEl);
+    // Hide placeholder frame, insert SDK mount inside the avatar slot
+    const practiceAvatar = danaCol.querySelector(".practice-avatar");
+    const placeholder = practiceAvatar && practiceAvatar.querySelector(".avatar-frame");
+    if (placeholder) placeholder.style.display = "none";
+    if (practiceAvatar) practiceAvatar.appendChild(avatarEl);
+    else danaCol.appendChild(avatarEl);
     wrapper.style.display = "none";
   }
 }
 
 function detachAvatarFromDanaColumn() {
   const wrapper = $("napster-avatar-wrapper");
+  const danaCol = $("dana-col");
   const avatarEl = $("napster-avatar");
   if (avatarEl && wrapper) {
+    // Restore placeholder frame
+    const placeholder = danaCol && danaCol.querySelector(".practice-avatar .avatar-frame");
+    if (placeholder) placeholder.style.display = "";
     wrapper.appendChild(avatarEl);
     wrapper.style.display = "";
   }
@@ -844,6 +852,9 @@ function showWhisper(suggestion, originalText) {
   whisperPending = { suggestion, originalText };
   $("whisper-text").textContent = suggestion;
   $("whisper-panel").hidden = false;
+  // Mirror coach suggestion into Alex reference column
+  const alexCaption = $("alex-caption");
+  if (alexCaption) alexCaption.textContent = "“" + suggestion + "”";
 }
 
 function hideWhisper() {
