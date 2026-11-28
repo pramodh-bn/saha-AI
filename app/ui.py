@@ -81,6 +81,10 @@ p{margin:.4rem 0}
 .screen-heading h1 span{color:#73d8c7;font-style:italic}
 .round-chip{border:1px solid rgba(178,201,214,.16);border-radius:30px;color:#a3b2bd;padding:9px 12px;display:inline-flex;align-items:center;gap:8px;font-size:8px;letter-spacing:.12em}
 .round-chip span{width:6px;height:6px;border-radius:50%;background:#44d5bd;box-shadow:0 0 8px rgba(68,213,189,.4)}
+.demo-header-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.speak-toggle{border:1px solid rgba(178,201,214,.2);border-radius:30px;background:transparent;color:#a3b2bd;padding:9px 13px;font-size:8px;font-weight:700;letter-spacing:.1em;cursor:pointer;transition:color .2s,border-color .2s,background .2s}
+.speak-toggle:hover{color:#d3dce1;border-color:rgba(178,201,214,.35)}
+.speak-toggle[aria-pressed="true"]{border-color:rgba(68,213,189,.5);color:#73d8c7;background:rgba(68,213,189,.09)}
 .demo-grid{display:grid;grid-template-columns:1fr 1.16fr 1fr;gap:16px;align-items:stretch}
 .demo-person{padding:10px;border-radius:15px;border:1px solid rgba(178,201,214,.14);background:rgba(17,28,45,.78)}
 .demo-person .avatar-frame{aspect-ratio:.88/1}
@@ -302,7 +306,10 @@ p{margin:.4rem 0}
       <div class="eyebrow"><span class="eyebrow-line"></span> ROUND 01 <span style="color:#455563">/</span> WATCH MODE</div>
       <h1>See how Alex <span>handles it.</span></h1>
     </div>
-    <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
+    <div class="demo-header-actions">
+      <button data-testid="demo-speak-toggle" id="demo-speak-toggle" class="speak-toggle" type="button" aria-pressed="false">Speak off</button>
+      <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
+    </div>
   </div>
   <div class="demo-grid">
     <div class="demo-person">
@@ -673,6 +680,77 @@ const DEMO_SCRIPT = [
   { who: "Alex", text: "Based on the scope and my experience leading similar launches, I was hoping for closer to $160k. How much flexibility is there?" },
 ];
 
+// ---- Demo narration (Web Speech API, opt-in only) ----
+const demoSpeakToggle = $("demo-speak-toggle");
+let demoSpeakEnabled = false;
+let demoTimer = null;
+
+function speechSynth() {
+  try { return window.speechSynthesis || null; } catch (e) { return null; }
+}
+
+function speechAvailable() {
+  try {
+    return Boolean(speechSynth()) && typeof window.SpeechSynthesisUtterance === "function";
+  } catch (e) { return false; }
+}
+
+function updateSpeakToggle() {
+  if (!demoSpeakToggle) return;
+  demoSpeakToggle.textContent = demoSpeakEnabled ? "Speak on" : "Speak off";
+  demoSpeakToggle.setAttribute("aria-pressed", demoSpeakEnabled ? "true" : "false");
+}
+
+function cancelSpeech() {
+  const synth = speechSynth();
+  if (synth && typeof synth.cancel === "function") {
+    try { synth.cancel(); } catch (e) { /* ignore */ }
+  }
+}
+
+function stopDemoNarration() {
+  demoSpeakEnabled = false;
+  updateSpeakToggle();
+  cancelSpeech();
+}
+
+function stopDemoFlow() {
+  stopDemoNarration();
+  if (demoTimer !== null) {
+    clearInterval(demoTimer);
+    demoTimer = null;
+  }
+}
+
+function speakDemoLine(line) {
+  if (!demoSpeakEnabled || !line) return;
+  if (!speechAvailable()) return;
+  try {
+    const utterance = new window.SpeechSynthesisUtterance(line.text);
+    // Distinct, consistent audible signature per speaker.
+    if (line.who === "Dana") {
+      utterance.pitch = 1.18;
+      utterance.rate = 0.94;
+    } else {
+      utterance.pitch = 0.82;
+      utterance.rate = 1.08;
+    }
+    speechSynth().speak(utterance);
+  } catch (e) { /* speech must never break the demo */ }
+}
+
+if (demoSpeakToggle) {
+  demoSpeakToggle.addEventListener("click", () => {
+    if (!speechAvailable()) return; // degrade silently
+    if (demoSpeakEnabled) {
+      stopDemoNarration();
+    } else {
+      demoSpeakEnabled = true;
+      updateSpeakToggle();
+    }
+  });
+}
+
 function renderDemoTranscript(upTo) {
   const box = $("demo-transcript");
   box.innerHTML = "";
@@ -702,19 +780,25 @@ function renderDemoTranscript(upTo) {
 $("start-demo").addEventListener("click", async () => {
   try {
     await ensureSession();
+    stopDemoFlow();
     renderDemoTranscript(1);
     show("demo");
     let idx = 2;
-    const tick = setInterval(() => {
+    demoTimer = setInterval(() => {
+      const lineIndex = idx - 1;
       renderDemoTranscript(idx);
+      speakDemoLine(DEMO_SCRIPT[lineIndex]);
       idx++;
-      if (idx > DEMO_SCRIPT.length) clearInterval(tick);
+      if (idx > DEMO_SCRIPT.length) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+      }
     }, 1800);
     setStatus("Watching the demonstration…");
   } catch (e) { setStatus("Error: " + e.message); }
 });
 
-$("back-to-lobby").addEventListener("click", () => show("landing"));
+$("back-to-lobby").addEventListener("click", () => { stopDemoFlow(); show("landing"); });
 
 // ---- Move napster-avatar into dana column when entering practice ----
 function attachAvatarToDanaColumn() {
@@ -798,6 +882,7 @@ $("camera-toggle").addEventListener("click", async () => {
 });
 
 $("take-my-seat").addEventListener("click", async () => {
+  stopDemoFlow();
   try {
     await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
     await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
