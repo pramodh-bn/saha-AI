@@ -1390,12 +1390,17 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
         layout: { type: "inline", mountContainer: stage },
         style: { view: "rectangle", accentColor: "#44d5bd" },
         onAvatarReady: function (isReady) {
-          if (isReady === true) { hideFallback(); reportReady(); }
+          if (isReady === true) {
+            if (avatar && typeof avatar.muteMic === "function") avatar.muteMic(); // re-assert speak-only
+            hideFallback();
+            reportReady();
+          }
         },
         onError: function (err) {
           showFallback("Stand-in avatar: " + String(err && err.message ? err.message : err));
         },
       });
+      if (typeof avatar.muteMic === "function") avatar.muteMic(); // speak-only
       hideFallback();
       reportReady();
       flushSpeech();
