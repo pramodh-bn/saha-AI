@@ -699,6 +699,18 @@ const DEMO_TURNS = [
   "That sounds like it could work. If we landed at $138,000 base plus a $10,000 sign-on, would that clear the threshold for you?",
   "Great — I think we have a deal. Thanks for working through this with me, Dana.",
 ];
+
+// Stage 12: Dana's scripted replies, paired one-to-one with DEMO_TURNS.
+// The demo session stays in 'demo' state, so /practice answers 409; the demo
+// must not depend on that call for Dana's line.
+const DANA_DEMO_REPLIES = [
+  "Thanks, I appreciate your enthusiasm. We were thinking closer to $138,000 — would that work for you?",
+  "What matters most to me is finding someone who can contribute quickly and stay long-term.",
+  "Our budget ceiling is $138,000 base. I do have some flexibility on the structure if that helps.",
+  "A sign-on bonus is something I could explore. What figure were you thinking?",
+  "That structure — $138,000 base plus a $10,000 sign-on — works for me. Let me confirm with HR.",
+  "Likewise. I think this will be a great fit. Welcome aboard, Alex.",
+];
 let demoMessages = []; // live transcript entries {who, text} built during demo loop
 let demoRunning = false;
 
@@ -888,12 +900,7 @@ $("start-demo").addEventListener("click", async () => {
       renderDemoTranscript();
       postToAvatarFrame("alex-avatar-frame", { type: "speak", text: alexText });
       avatarSendCommand(alexText);
-      let danaReply = "";
-      try {
-        const result = await api("POST", "/sessions/" + sid + "/practice", { utterance: alexText, demo_mode: true });
-        danaReply = (result && result.counterpart_reply) ? result.counterpart_reply
-                  : (result && result.reply) ? result.reply : "";
-      } catch (e) { /* continue demo even if a turn fails */ }
+      const danaReply = DANA_DEMO_REPLIES[i] || "";
       if (danaReply) {
         demoMessages.push({ who: "Dana", text: danaReply });
         renderDemoTranscript();
