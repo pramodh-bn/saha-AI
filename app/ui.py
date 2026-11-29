@@ -1112,6 +1112,15 @@ $("whisper-send-mine").addEventListener("click", () => {
 });
 
 // ---- Send utterance ----
+// Enter submits the message; Shift/Ctrl/Cmd+Enter keep the browser default
+// (multi-line or platform behaviour) and do not send.
+$("practice-input").addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    $("send-utterance").click();
+  }
+});
+
 $("send-utterance").addEventListener("click", async () => {
   const text = $("practice-input").value.trim();
   if (text === "") { await requestFeedback(); return; }
