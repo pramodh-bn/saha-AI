@@ -13,6 +13,10 @@ for the rest of that attempt. Retry starts a fresh attempt at the practice
 pivot; earlier attempts are kept unchanged.
 """
 import copy
+import http.client
+import json
+import os
+import urllib.parse
 import uuid
 
 from flask import Blueprint, jsonify, request
@@ -26,10 +30,93 @@ VALID_TRANSITIONS = {("demo", "take_my_seat"), ("take_my_seat", "practice")}
 BUDGET_TRIGGERS = ("budget", "cost", "price", "afford")
 SIGN_ON_TRIGGERS = ("sign-on", "sign on", "signing bonus", "flexible on sign-on", "contract", "terms")
 
+DEFAULT_BASE_URL = "https://api.fireworks.ai"
+CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
+UPSTREAM_TIMEOUT_S = 15
+DANA_SYSTEM_PROMPT = (
+    "You are Dana, a hiring manager interviewing a job candidate during a salary "
+    "negotiation. You have a hard budget ceiling that you have not disclosed upfront, "
+    "and you are flexible on the sign-on bonus if the base salary works for both sides. "
+    "Be professional and concise. Reply in 1 to 3 sentences. Ask at most one question per turn."
+)
+
 bp = Blueprint("rehearsal", __name__, url_prefix="/api/rehearsal")
 
 # Backwards-compatible accessor used by the Stage 3 Napster adapter.
 _get_session = state.get_session
+
+
+def _env(name):
+    return os.environ.get(name, "").strip()
+
+
+def _base_url():
+    return (_env("FIREWORKS_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+
+
+def _base_is_acceptable(base):
+    parts = urllib.parse.urlsplit(base)
+    if parts.scheme == "https" and parts.hostname:
+        return True
+    return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")
+
+
+def _send(url, headers, body):
+    """POST JSON and return (status, parsed_json_or_None)."""
+    parts = urllib.parse.urlsplit(url)
+    conn_cls = (http.client.HTTPSConnection if parts.scheme == "https"
+                else http.client.HTTPConnection)
+    path = parts.path or "/"
+    if parts.query:
+        path = "%s?%s" % (path, parts.query)
+    conn = conn_cls(parts.hostname, parts.port, timeout=UPSTREAM_TIMEOUT_S)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        status = resp.status
+    except (OSError, http.client.HTTPException):
+        return 0, None
+    finally:
+        conn.close()
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw else None
+    except ValueError:
+        data = None
+    return status, data
+
+
+def _dana_reply_from(data):
+    if not isinstance(data, dict):
+        return ""
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content.strip() if isinstance(content, str) else ""
+
+
+def _build_messages(attempt, probe, was_revealed):
+    """Build the messages list for the Fireworks call with persona and history."""
+    system_content = DANA_SYSTEM_PROMPT
+    if probe and not was_revealed:
+        system_content += (
+            " The user has just asked about budget or signing bonus. "
+            "Disclose that budget is your hard constraint and you are flexible on "
+            "sign-on if the base number works for both sides."
+        )
+    messages = [{"role": "system", "content": system_content}]
+    # Append the conversation history from the transcript (prior turns only)
+    transcript = attempt.get("transcript") or []
+    for entry in transcript:
+        role = "user" if entry.get("speaker") == "user" else "assistant"
+        messages.append({"role": role, "content": entry.get("utterance", "")})
+    # Add the current user utterance (already appended to user_turns)
+    user_turns = attempt.get("user_turns") or []
+    if user_turns:
+        messages.append({"role": "user", "content": user_turns[-1].get("utterance", "")})
+    return messages
 
 
 def _is_probe(utterance):
@@ -46,6 +133,36 @@ def _counterpart_reply(attempt, probe, was_revealed):
         return (f"We've already covered the budget and sign-on point (turn {turns}). "
                 "What structure would work for you?")
     return "Thanks. What would you need to see to move this forward?"
+
+
+def _ai_counterpart_reply(attempt, probe, was_revealed):
+    """Return (reply_text, ai_reply_bool). Falls back to scripted reply on any failure."""
+    key = _env("FIREWORKS_API_KEY")
+    if not key:
+        return _counterpart_reply(attempt, probe, was_revealed), False
+    base = _base_url()
+    if not _base_is_acceptable(base):
+        return _counterpart_reply(attempt, probe, was_revealed), False
+    messages = _build_messages(attempt, probe, was_revealed)
+    payload = {
+        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "messages": messages,
+        "max_tokens": 120,
+        "temperature": 0.6,
+    }
+    headers = {
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "User-Agent": "sahai-lite/1.0",
+    }
+    status, data = _send(
+        base + CHAT_COMPLETIONS_PATH, headers,
+        json.dumps(payload).encode("utf-8"),
+    )
+    reply = _dana_reply_from(data)
+    if status not in (200, 201) or not reply:
+        return _counterpart_reply(attempt, probe, was_revealed), False
+    return reply, True
 
 
 def _not_found():
@@ -135,7 +252,7 @@ def practice(session_id):
             attempt["hidden_need_revealed"] = True
             attempt["revealed_at_seq"] = len(attempt["user_turns"]) + 1
         attempt["user_turns"].append({"utterance": utterance, "probe": probe})
-        reply = _counterpart_reply(attempt, probe, was_revealed)
+        reply, ai_reply = _ai_counterpart_reply(attempt, probe, was_revealed)
         attempt["transcript"].append({"speaker": "user", "utterance": utterance})
         attempt["transcript"].append({"speaker": "counterpart", "utterance": reply})
         attempt["next_seq"] = len([
@@ -144,6 +261,7 @@ def practice(session_id):
         return jsonify({
             "counterpart_reply": reply,
             "hidden_need_revealed": attempt["hidden_need_revealed"],
+            "ai_reply": ai_reply,
         }), 200
 
 
