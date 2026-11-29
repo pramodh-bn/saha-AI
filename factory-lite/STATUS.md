@@ -23,4 +23,18 @@ Stage 11 shipped 2026-11-29. Demo screen now has two live Napster avatar iframes
 P1 fix shipped 2026-11-29 (Stage 12):
 - PR #125: Stage 12 contract tests (LITE-S12-DEMO-FIX-01, 7 deliberately-red on base fe3b2e5, 8 tests total). dev-v3 HEAD: fe3b2e5.
 - PR #126: Stage 12 build SHIPPED (LITE-S12-BUILD-01). DANA_DEMO_REPLIES array added alongside DEMO_TURNS; demo loop /practice call replaced with DANA_DEMO_REPLIES[i] directly. Dana now speaks all 6 paired replies in the demo. 8/8 tests passed (1 skip: cumulative port guard). dev-v3 HEAD: 7dafb42.
-Next: Stage 10 (persona images) pending verifier contract. Run start.ps1 from PowerShell to load credentials and start the app with Fireworks + Napster live.
+Post-Stage-12 pipeline (2026-11-29):
+- PR #128: Stage 10 spec (rebased, merged). PR #117 closed (merge conflict in original).
+- PR #129: Stage 13 spec (Enter key submit for practice chat). Verifier dispatched LITE-S13-ENTER-KEY-01.
+- PR #130: Stage 14 spec (muteMic on demo iframes — avatars speak, can't hear user). Verifier dispatched LITE-S14-MUTE-DEMO-01.
+- PR #131: Stage 10 contract tests (LITE-S10-CONTRACT-01, 7 deliberately-red on base). dev-v3 HEAD: 2e8ac8b.
+  Known regression: Stage 6 contract now fails (old DEMO_SCRIPT text, post Stage-11/12 demo changes). Stage 10 contract guard explicitly skips Stage 6 pending LITE-S6-REBASELINE-01.
+  Builder dispatched LITE-S10-BUILD-01.
+- PR #132: Stage 10 build SHIPPED (LITE-S10-BUILD-01). Alex and Dana portraits embedded in AVATAR_FRAME_PAGE as base64 data-URIs. 8/8 tests passed. dev-v3 HEAD: 623a00d.
+- PR #133: Stage 13 contract tests MERGED (LITE-S13-ENTER-KEY-01, sah-stage4a-verifier). 5 Stage 13 assertions deliberately red on base 5a67168; Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped (pre-existing DEMO_SCRIPT regression). dev-v3 HEAD: 1c8084c.
+- PR #134: Stage 13 build SHIPPED (LITE-S13-BUILD-01). keydown listener on #practice-input — Enter submits; Shift/Ctrl/Meta+Enter excluded. 7 passed, 4 skipped. dev-v3 HEAD: bc362d8.
+Stage 13 shipped 2026-11-29. Enter key now submits in the practice chat.
+- PR #135: Stage 14 contract tests MERGED (LITE-S14-MUTE-DEMO-01, sah-stage4a-verifier). 4/6 Stage 14 mute assertions deliberately red; 2 Stage 14 passes are intentional safeguards. Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped; Stage 13 guard conditional (now active). dev-v3 HEAD: bc205f8.
+- PR #136: Stage 14 build SHIPPED (LITE-S14-BUILD-01). muteMic() added in AVATAR_FRAME_PAGE at two sites: after SDK.init() resolves + re-asserted in onAvatarReady. Practice-screen avatarInstance untouched. 12 passed, 1 skipped. dev-v3 HEAD: 6b66ac5.
+Stage 14 shipped 2026-11-29. Demo avatar iframes now speak-only — mic muted after SDK init, cannot hear user.
+Next: Stage 6 rebaseline (LITE-S6-REBASELINE-01). Run start.ps1 from PowerShell to load credentials.
