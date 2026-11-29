@@ -10,7 +10,7 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SahaI — Negotiation Practice</title>
+<title>Saha AI — Negotiation Practice</title>
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html{min-height:100%;background:#0b1220;overflow-x:hidden}
@@ -251,8 +251,8 @@ p{margin:.4rem 0}
 
 <!-- Topbar (always visible) -->
 <header class="topbar">
-  <a class="brand" href="#home" aria-label="SahaI home">
-    <span class="brand-mark">s</span><span>SahaI</span>
+  <a class="brand" href="#home" aria-label="Saha AI home">
+    <span class="brand-mark">s</span><span>Saha AI</span>
   </a>
   <div class="topbar-center">
     <span class="session-dot"></span> Negotiation practice
@@ -494,7 +494,7 @@ p{margin:.4rem 0}
 
 <div style="max-width:1120px;margin:0 auto;padding:0 32px">
   <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(178,201,214,.09);padding:12px 0;font-size:8px;color:#6f7d8b;letter-spacing:.12em">
-    <span>SAHAI <span class="footer-divider">&middot;</span> A PRACTICE SPACE</span>
+    <span>SAHA AI <span class="footer-divider">&middot;</span> A PRACTICE SPACE</span>
     <div>
       <button data-testid="end-and-delete" id="end-and-delete" style="font-size:8px;padding:5px 9px;border-radius:5px;border:1px solid rgba(178,201,214,.14);background:transparent;color:#82919f;cursor:pointer">End &amp; delete session</button>
       <span data-testid="cleanup-status" id="cleanup-status" hidden style="font-size:8px;color:#9baab8;margin-left:8px"></span>
