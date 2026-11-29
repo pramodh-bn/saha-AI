@@ -16,6 +16,8 @@ Post-S8 fixes shipped 2026-11-29:
 - PR #117: Stage 10 spec (persona portrait images for Alex/Dana). Verifier dispatched LITE-S10-CONTRACT-01.
 - PR #118: P0 fix — avatarSendCommand trigger_response:true→false (avatar was generating extra LLM turn after committed text, causing transcript/audio divergence). dev-v3 f2affdf.
 - PR #119: Stage 8 contract test corrected to match P0 ruling (trigger_response:false). dev-v3 HEAD 37381c8.
-- PR #121: Stage 11 spec (two live Napster avatars — Alex and Dana speak to each other in demo, two-iframe architecture). Verifier dispatched LITE-S11-CONTRACT-01. dev-v3 base: 6efed01.
-Next: Stage 10 (persona images) pending verifier contract. Stage 11 (two-avatar demo) verifier writing contract tests.
-Architecture: Both Alex (NAPSTER_ALEX_AGENT_ID) and Dana (NAPSTER_AGENT_ID) will be live Napster avatars in the demo using two iframes. Dynamic conversation — no stock phrases. Tests assert structure not content (no hardcoded utterances). App running on port 8000.
+- PR #121: Stage 11 spec (two live Napster avatars — Alex and Dana speak to each other in demo, two-iframe architecture). dev-v3 base: 6efed01.
+- PR #122: Stage 11 contract tests (LITE-S11-CONTRACT-01, 18 tests, 15 deliberately red on base). Builder dispatched.
+- PR #123: Stage 11 build SHIPPED (LITE-S11-BUILD-01). /avatar-frame route added, demo screen iframes for Alex + Dana, postMessage wiring. 17/18 tests pass (1 skip: cumulative guard when port 8000 occupied). dev-v3 HEAD: 2dcbc2b.
+Stage 11 shipped 2026-11-29. Demo screen now has two live Napster avatar iframes — Alex on the left (NAPSTER_ALEX_AGENT_ID), Dana on the right (NAPSTER_AGENT_ID). Both speak their demo lines via postMessage/sendCommand. No stock phrases; dynamic conversation via LLM personas.
+Next: Stage 10 (persona images) pending verifier contract. Run start.ps1 from PowerShell to load credentials and start the app with Fireworks + Napster live.
