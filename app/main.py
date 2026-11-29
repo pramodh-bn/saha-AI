@@ -7,7 +7,7 @@ from rehearsal import bp as rehearsal_bp
 from core import bp as core_bp
 from consent import bp as consent_bp
 from coach import bp as coach_bp
-from ui import PAGE
+from ui import PAGE, bp as avatar_frames_bp
 
 app = Flask(__name__)
 app.register_blueprint(rehearsal_bp)
@@ -15,6 +15,7 @@ app.register_blueprint(core_bp)
 app.register_blueprint(napster_bp)
 app.register_blueprint(consent_bp)
 app.register_blueprint(coach_bp)
+app.register_blueprint(avatar_frames_bp)
 
 # Vendored, unmodified Napster Web SDK 2.0.0 (SHA-256 pinned in app/ui.py and
 # app/vendor/napster-companion-api/2.0.0/PROVENANCE.md). Served same-origin only
