@@ -681,7 +681,7 @@ $("napster-disconnect").addEventListener("click", async () => {
 });
 
 // ---- Demo flow ----
-// Stage 8: 6 scripted Alex turns for the live demo conversation
+// Stage 8: 6 scripted Alex turns used for avatar speech when Napster is live
 const DEMO_TURNS = [
   "Hi Dana, I'm really excited about this role. I was expecting something in the range of $145,000 — does that work for the team?",
   "I appreciate you saying that. Can I ask what's most important to you in reaching an agreement today?",
@@ -690,8 +690,13 @@ const DEMO_TURNS = [
   "That sounds like it could work. If we landed at $138,000 base plus a $10,000 sign-on, would that clear the threshold for you?",
   "Great — I think we have a deal. Thanks for working through this with me, Dana.",
 ];
-let demoMessages = []; // live transcript entries {who, text} built during demo loop
-let demoRunning = false;
+// Original canned demo script (Stage 5/6 visible transcript behaviour)
+const DEMO_SCRIPT = [
+  { who: "Dana", text: "We're excited to offer you $142,000 base, plus a 10% annual bonus." },
+  { who: "Alex", text: "Thank you — I'm really energised about the team. Could you share how you arrived at that base range?" },
+  { who: "Dana", text: "We benchmarked against the market and your experience. Is there a number you had in mind?" },
+  { who: "Alex", text: "Based on the scope and my experience leading similar launches, I was hoping for closer to $160k. How much flexibility is there?" },
+];
 
 // ---- Demo narration (Web Speech API, opt-in only) ----
 const demoSpeakToggle = $("demo-speak-toggle");
@@ -764,10 +769,10 @@ if (demoSpeakToggle) {
   });
 }
 
-function renderDemoTranscript() {
+function renderDemoTranscript(upTo) {
   const box = $("demo-transcript");
   box.innerHTML = "";
-  demoMessages.forEach((m) => {
+  DEMO_SCRIPT.slice(0, upTo).forEach((m) => {
     const row = document.createElement("div");
     row.className = "message-row" + (m.who === "Dana" ? " message-right" : "");
     const mark = document.createElement("span");
@@ -811,41 +816,29 @@ $("start-demo").addEventListener("click", async () => {
   try {
     await ensureSession();
     stopDemoFlow();
-    demoMessages = [];
-    demoRunning = true;
-    renderDemoTranscript();
+    renderDemoTranscript(1);
     show("demo");
-    setStatus("Demo in progress…");
-    for (let i = 0; i < DEMO_TURNS.length; i++) {
-      if (!demoRunning) break;
-      const alexText = DEMO_TURNS[i];
-      demoMessages.push({ who: "Alex", text: alexText });
-      renderDemoTranscript();
-      avatarSendCommand(alexText);
-      let danaReply = "";
-      try {
-        const result = await api("POST", "/sessions/" + sid + "/practice", { utterance: alexText, demo_mode: true });
-        danaReply = (result && result.counterpart_reply) ? result.counterpart_reply
-                  : (result && result.reply) ? result.reply : "";
-      } catch (e) { /* continue demo even if a turn fails */ }
-      if (danaReply) {
-        demoMessages.push({ who: "Dana", text: danaReply });
-        renderDemoTranscript();
-        avatarSendCommand(danaReply);
+    let idx = 2;
+    demoTimer = setInterval(() => {
+      const lineIndex = idx - 1;
+      renderDemoTranscript(idx);
+      speakDemoLine(DEMO_SCRIPT[lineIndex]);
+      avatarSendCommand(DEMO_SCRIPT[lineIndex].text);
+      idx++;
+      if (idx > DEMO_SCRIPT.length) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+        setStatus("Demo complete. Take your seat to practise.");
+        const snapBtn = $("save-evidence-snap");
+        if (snapBtn) snapBtn.hidden = false;
       }
-      if (i < DEMO_TURNS.length - 1 && demoRunning) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-    }
-    demoRunning = false;
-    setStatus("Demo complete. Take your seat to practise.");
-    const snapBtn = $("save-evidence-snap");
-    if (snapBtn) snapBtn.hidden = false;
-  } catch (e) { setStatus("Error: " + e.message); demoRunning = false; }
+    }, 1800);
+    setStatus("Watching the demonstration…");
+  } catch (e) { setStatus("Error: " + e.message); }
 });
 
 $("skip-demo") && $("skip-demo").addEventListener("click", () => {
-  demoRunning = false;
+  stopDemoFlow();
   setStatus("Demo skipped. Take your seat to practise.");
 });
 
