@@ -40,6 +40,50 @@ DANA_SYSTEM_PROMPT = (
     "Be professional and concise. Reply in 1 to 3 sentences. Ask at most one question per turn."
 )
 
+# Stage 15: offline coach hints and scripted debrief so the coaching layer always
+# works without credentials or a paid call.
+COACH_HINTS_FALLBACK = [
+    "Good start. Consider anchoring $5–10k above your real target to leave room to give ground.",
+    "Try responding to their counter with a question: 'What flexibility do you have on the base?'",
+    "When they cite budget limits, pivot to total comp: sign-on, bonus, or equity.",
+]
+
+DEBRIEF_FALLBACK = {
+    "summary": (
+        "You held your position well in the early turns but conceded the final number "
+        "without exploring alternatives. With a small tweak you can close at a higher base."
+    ),
+    "strengths": [
+        "Strong opening anchor — you started above target.",
+        "Good use of non-salary levers (sign-on bonus).",
+    ],
+    "improvements": [
+        "Responded to the first counter too quickly; pause before replying.",
+        "Missed an opportunity to ask about the comp structure before naming a number.",
+    ],
+    "scripts": [
+        "\"I appreciate the offer — before I respond I'd like to understand the full comp picture. Can you walk me through the bonus and equity?\"",
+        "\"I hear $138k is the ceiling. Would you have any flexibility on a performance review at 6 months?\"",
+        "\"I want to make this work. If we can get to $142k base I'm ready to sign today.\"",
+    ],
+}
+
+COACH_SYSTEM_PROMPT = (
+    "You are Alex Chen's negotiation coach. Alex is practicing a salary negotiation "
+    "with Dana, a hiring manager. After each exchange, give a single coaching tip of "
+    "1–2 sentences. Be direct, specific, and actionable. Do not repeat what was said."
+)
+
+DEBRIEF_SYSTEM_PROMPT = (
+    "You are Alex Chen's negotiation coach. Alex just completed a practice session. "
+    "Review the transcript and respond with a JSON object with exactly these keys:\n"
+    "\"summary\" (2–3 sentence overall assessment),\n"
+    "\"strengths\" (array of 2 specific strengths),\n"
+    "\"improvements\" (array of 2 areas to work on),\n"
+    "\"scripts\" (array of 2–3 exact alternative lines Alex could say).\n"
+    "Respond with valid JSON only, no markdown fences."
+)
+
 bp = Blueprint("rehearsal", __name__, url_prefix="/api/rehearsal")
 
 # Backwards-compatible accessor used by the Stage 3 Napster adapter.
@@ -165,6 +209,67 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
     return reply, True
 
 
+def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5):
+    """Return one Fireworks completion's text, or "" when offline/failed."""
+    key = _env("FIREWORKS_API_KEY")
+    if not key:
+        return ""
+    base = _base_url()
+    if not _base_is_acceptable(base):
+        return ""
+    payload = {
+        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    headers = {
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "User-Agent": "sahai-lite/1.0",
+    }
+    status, data = _send(
+        base + CHAT_COMPLETIONS_PATH, headers,
+        json.dumps(payload).encode("utf-8"),
+    )
+    if status not in (200, 201):
+        return ""
+    return _dana_reply_from(data)
+
+
+def _parse_debrief(raw):
+    """Parse a debrief JSON object, tolerating markdown fences; None on failure."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1] if "\n" in text else text
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    required = ("summary", "strengths", "improvements", "scripts")
+    if any(key not in parsed for key in required):
+        return None
+    if not isinstance(parsed["summary"], str) or not parsed["summary"].strip():
+        return None
+    for key in ("strengths", "improvements", "scripts"):
+        value = parsed[key]
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            return None
+    return parsed
+
+
 def _not_found():
     return jsonify({"error": "not_found"}), 404
 
@@ -224,7 +329,16 @@ def advance(session_id):
         return _not_found()
     body = request.get_json(silent=True) or {}
     target = body.get("to")
+    action = body.get("action")
     with session["lock"]:
+        if action == "practice" and session["state"] == "practice":
+            # Stage 15 "Practice again" resets the attempt without leaving practice.
+            new_attempt = state.new_attempt(session["current"]["attempt"] + 1)
+            new_attempt["state"] = "practice"
+            session["attempts"].append(new_attempt)
+            session["current"] = new_attempt
+            session["state"] = "practice"
+            return jsonify({"state": "practice", "attempt": new_attempt["attempt"]}), 200
         if not isinstance(target, str) or (session["state"], target) not in VALID_TRANSITIONS:
             return jsonify({"error": "invalid_transition", "from": session["state"], "to": target}), 409
         session["state"] = target
@@ -263,6 +377,62 @@ def practice(session_id):
             "hidden_need_revealed": attempt["hidden_need_revealed"],
             "ai_reply": ai_reply,
         }), 200
+
+
+@bp.route("/sessions/<session_id>/coach-hint", methods=["GET"])
+def coach_hint(session_id):
+    """Stage 15: one coaching tip for Alex after the latest exchange."""
+    session = state.get_session(session_id)
+    if session is None:
+        return _not_found()
+    with session["lock"]:
+        if session["state"] != "practice":
+            return jsonify({"error": "invalid_state", "state": session["state"]}), 409
+        attempt = session["current"]
+        transcript = attempt["transcript"]
+        last_user = ""
+        last_counterpart = ""
+        for entry in reversed(transcript):
+            if entry.get("speaker") == "user" and not last_user:
+                last_user = entry.get("utterance", "")
+            elif entry.get("speaker") == "counterpart" and not last_counterpart:
+                last_counterpart = entry.get("utterance", "")
+            if last_user and last_counterpart:
+                break
+        turn_number = max(1, len(attempt["user_turns"]))
+        user_content = (
+            'Alex said: "%s"\nDana replied: "%s"\n\nWhat is your coaching tip for Alex?'
+            % (last_user, last_counterpart)
+        )
+        hint = _fireworks_text(COACH_SYSTEM_PROMPT, user_content, max_tokens=90, temperature=0.6)
+        if not hint:
+            hint = COACH_HINTS_FALLBACK[(turn_number - 1) % len(COACH_HINTS_FALLBACK)]
+        return jsonify({"hint": hint}), 200
+
+
+@bp.route("/sessions/<session_id>/debrief", methods=["GET"])
+def debrief(session_id):
+    """Stage 15: end-of-practice debrief after at least six user turns."""
+    session = state.get_session(session_id)
+    if session is None:
+        return _not_found()
+    with session["lock"]:
+        if session["state"] != "practice":
+            return jsonify({"error": "invalid_state", "state": session["state"]}), 409
+        attempt = session["current"]
+        if len(attempt["user_turns"]) < 6:
+            return jsonify({"error": "not enough turns"}), 400
+        lines = []
+        for entry in attempt["transcript"]:
+            who = "Alex" if entry.get("speaker") == "user" else "Dana"
+            lines.append("%s: %s" % (who, entry.get("utterance", "")))
+        user_content = "\n".join(lines)
+        parsed = _parse_debrief(
+            _fireworks_text(DEBRIEF_SYSTEM_PROMPT, user_content, max_tokens=600, temperature=0.3)
+        )
+        if parsed is None:
+            parsed = copy.deepcopy(DEBRIEF_FALLBACK)
+        return jsonify(parsed), 200
 
 
 @bp.route("/sessions/<session_id>/webcam-token", methods=["POST"])
