@@ -126,7 +126,7 @@ p{margin:.4rem 0}
 .caption-box p,.reference-caption p{color:#c0cbd2;font-size:9px;line-height:1.6;margin:6px 0 0}
 .camera-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(178,201,214,.14);border-radius:6px;background:#132033;color:#9eacb7;padding:6px 8px;font-size:8px;cursor:pointer}
 .camera-active{color:#72d7c7;border-color:rgba(68,213,189,.4)}
-.camera-stage{position:relative;height:163px;margin-top:12px;border-radius:9px;background:radial-gradient(ellipse at 50% 40%,rgba(45,82,86,.36),transparent 55%),linear-gradient(145deg,#172739,#111c2c);border:1px solid rgba(178,201,214,.09);display:grid;place-items:center;overflow:hidden}
+.camera-stage{position:relative;height:220px;margin-top:12px;border-radius:9px;background:radial-gradient(ellipse at 50% 40%,rgba(45,82,86,.36),transparent 55%),linear-gradient(145deg,#172739,#111c2c);border:1px solid rgba(178,201,214,.09);display:grid;place-items:center;overflow:hidden}
 .camera-placeholder{display:flex;flex-direction:column;align-items:center;gap:7px;color:#bdc9cf;font-size:10px}
 .camera-placeholder small{color:#82919f;font-size:8px}
 .camera-orbit{position:relative;width:54px;height:54px;display:grid;place-items:center;margin-bottom:4px;border:1px solid rgba(68,213,189,.3);border-radius:50%}
