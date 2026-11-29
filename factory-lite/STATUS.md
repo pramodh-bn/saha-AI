@@ -34,4 +34,6 @@ Post-Stage-12 pipeline (2026-11-29):
 - PR #133: Stage 13 contract tests MERGED (LITE-S13-ENTER-KEY-01, sah-stage4a-verifier). 5 Stage 13 assertions deliberately red on base 5a67168; Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped (pre-existing DEMO_SCRIPT regression). dev-v3 HEAD: 1c8084c.
 - PR #134: Stage 13 build SHIPPED (LITE-S13-BUILD-01). keydown listener on #practice-input — Enter submits; Shift/Ctrl/Meta+Enter excluded. 7 passed, 4 skipped. dev-v3 HEAD: bc362d8.
 Stage 13 shipped 2026-11-29. Enter key now submits in the practice chat.
-Next: Stage 14 contract (LITE-S14-MUTE-DEMO-01 pending from verifier), Stage 6 rebaseline. Run start.ps1 from PowerShell to load credentials.
+- PR #135: Stage 14 contract tests MERGED (LITE-S14-MUTE-DEMO-01, sah-stage4a-verifier). 4/6 Stage 14 mute assertions deliberately red; 2 Stage 14 passes are intentional safeguards. Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped; Stage 13 guard conditional (now active). dev-v3 HEAD: bc205f8.
+  Builder dispatched LITE-S14-BUILD-01 (base bc205f8).
+Next: Stage 14 build, Stage 6 rebaseline (LITE-S6-REBASELINE-01). Note: PR #131 (Stage 10 contract) confirmed MERGED. Run start.ps1 from PowerShell to load credentials.
