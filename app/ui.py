@@ -609,6 +609,10 @@ $("napster-connect").addEventListener("click", async () => {
   setAvatarLabel("Connecting live avatar...");
   try {
     await ensureSession();
+    // The click is the user's explicit opt-in. Grant the two consent scopes the
+    // avatar/vendor path requires before requesting a live connection.
+    await api("POST", "/sessions/" + sid + "/consent", { schema: "sah.consent.v1", scope: "rehearsal", granted: true });
+    await api("POST", "/sessions/" + sid + "/consent", { schema: "sah.consent.v1", scope: "avatar", granted: true });
     const SDK = await loadSdk();
     if (typeof SDK.init !== "function") throw new Error("SDK exposes no init()");
     avatarInstance = await SDK.init(getAvatarToken, {
