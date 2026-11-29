@@ -20,4 +20,7 @@ Post-S8 fixes shipped 2026-11-29:
 - PR #122: Stage 11 contract tests (LITE-S11-CONTRACT-01, 18 tests, 15 deliberately red on base). Builder dispatched.
 - PR #123: Stage 11 build SHIPPED (LITE-S11-BUILD-01). /avatar-frame route added, demo screen iframes for Alex + Dana, postMessage wiring. 17/18 tests pass (1 skip: cumulative guard when port 8000 occupied). dev-v3 HEAD: 2dcbc2b.
 Stage 11 shipped 2026-11-29. Demo screen now has two live Napster avatar iframes — Alex on the left (NAPSTER_ALEX_AGENT_ID), Dana on the right (NAPSTER_AGENT_ID). Both speak their demo lines via postMessage/sendCommand. No stock phrases; dynamic conversation via LLM personas.
+P1 fix shipped 2026-11-29 (Stage 12):
+- PR #125: Stage 12 contract tests (LITE-S12-DEMO-FIX-01, 7 deliberately-red on base fe3b2e5, 8 tests total). dev-v3 HEAD: fe3b2e5.
+- PR #126: Stage 12 build SHIPPED (LITE-S12-BUILD-01). DANA_DEMO_REPLIES array added alongside DEMO_TURNS; demo loop /practice call replaced with DANA_DEMO_REPLIES[i] directly. Dana now speaks all 6 paired replies in the demo. 8/8 tests passed (1 skip: cumulative port guard). dev-v3 HEAD: 7dafb42.
 Next: Stage 10 (persona images) pending verifier contract. Run start.ps1 from PowerShell to load credentials and start the app with Fireworks + Napster live.
