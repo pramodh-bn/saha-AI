@@ -11,4 +11,10 @@ Stage 7 evidence (archived): Live AI Dana replies shipped 2026-11-29. PRs #108/#
 Stage 6 evidence (archived): Speaking demo shipped 2026-11-28. PRs #98/#100/#102. 9/10 tests. dev-v3 HEAD was 61d5b63.
 Stage 5 evidence (archived): On 2026-11-28 Stage 5 two-avatar negotiation practice app was independently certified. PRs #93/#94/#95. 14/14 tests exit 0.
 Note (2026-11-28): PR #97 merged by Lead directly — protocol deviation, flagged.
-Next: Restart app with credentials to test Stage 8 live. Verifier mandate updated to produce Playwright screenshot gallery after each UI review.
+Post-S8 fixes shipped 2026-11-29:
+- PR #116: camera stage height 163px→220px (less-cropped webcam view). dev-v3 dd8f9cb.
+- PR #117: Stage 10 spec (persona portrait images for Alex/Dana). Verifier dispatched LITE-S10-CONTRACT-01.
+- PR #118: P0 fix — avatarSendCommand trigger_response:true→false (avatar was generating extra LLM turn after committed text, causing transcript/audio divergence). dev-v3 f2affdf.
+- PR #119: Stage 8 contract test corrected to match P0 ruling (trigger_response:false). dev-v3 HEAD 37381c8.
+Next: Stage 10 (persona images) pending verifier contract. Stage 11 (Napster-native dialogue) pending owner decisions on 3 open questions.
+Architecture rethink: Napster agents can own conversation turns via providerSettings.instructions. Dana responds autonomously; Alex as text-only coach; Fireworks for final summary only. O2 (mic-gated) is recommended path post-hackathon.
