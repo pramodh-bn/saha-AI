@@ -327,7 +327,11 @@ p{margin:.4rem 0}
   </div>
   <div class="demo-bottom">
     <button class="text-button" id="back-to-lobby">&#8592; Back</button>
-    <button data-testid="take-my-seat" id="take-my-seat" class="primary-button">Take Alex&rsquo;s seat &#8594;</button>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="text-button" id="skip-demo">Skip demo &#8594;</button>
+      <button id="save-evidence-snap" class="finish-button" hidden>Save evidence snapshot</button>
+      <button data-testid="take-my-seat" id="take-my-seat" class="primary-button">Take Alex&rsquo;s seat &#8594;</button>
+    </div>
   </div>
 </section>
 
@@ -677,12 +681,17 @@ $("napster-disconnect").addEventListener("click", async () => {
 });
 
 // ---- Demo flow ----
-const DEMO_SCRIPT = [
-  { who: "Dana", text: "We’re excited to offer you $142,000 base, plus a 10% annual bonus." },
-  { who: "Alex", text: "Thank you — I’m really energised about the team. Could you share how you arrived at that base range?" },
-  { who: "Dana", text: "We benchmarked against the market and your experience. Is there a number you had in mind?" },
-  { who: "Alex", text: "Based on the scope and my experience leading similar launches, I was hoping for closer to $160k. How much flexibility is there?" },
+// Stage 8: 6 scripted Alex turns for the live demo conversation
+const DEMO_TURNS = [
+  "Hi Dana, I'm really excited about this role. I was expecting something in the range of $145,000 — does that work for the team?",
+  "I appreciate you saying that. Can I ask what's most important to you in reaching an agreement today?",
+  "That's helpful context. I want to make sure this works for both of us — what does the budget look like on your end?",
+  "I understand there's a ceiling. Given that, I'm flexible on structure — would a sign-on bonus help bridge the gap?",
+  "That sounds like it could work. If we landed at $138,000 base plus a $10,000 sign-on, would that clear the threshold for you?",
+  "Great — I think we have a deal. Thanks for working through this with me, Dana.",
 ];
+let demoMessages = []; // live transcript entries {who, text} built during demo loop
+let demoRunning = false;
 
 // ---- Demo narration (Web Speech API, opt-in only) ----
 const demoSpeakToggle = $("demo-speak-toggle");
@@ -755,10 +764,10 @@ if (demoSpeakToggle) {
   });
 }
 
-function renderDemoTranscript(upTo) {
+function renderDemoTranscript() {
   const box = $("demo-transcript");
   box.innerHTML = "";
-  DEMO_SCRIPT.slice(0, upTo).forEach((m) => {
+  demoMessages.forEach((m) => {
     const row = document.createElement("div");
     row.className = "message-row" + (m.who === "Dana" ? " message-right" : "");
     const mark = document.createElement("span");
@@ -781,25 +790,81 @@ function renderDemoTranscript(upTo) {
   });
 }
 
+// ---- Napster avatar sendCommand helper (Stage 8) ----
+function avatarSendCommand(text) {
+  try {
+    if (avatarInstance && typeof avatarInstance.sendCommand === "function") {
+      avatarInstance.sendCommand({
+        type: "send_message",
+        data: {
+          role: "system",
+          text: text,
+          trigger_response: true,
+          delay: false,
+        },
+      });
+    }
+  } catch (e) { /* silently ignore — Napster may not be connected */ }
+}
+
 $("start-demo").addEventListener("click", async () => {
   try {
     await ensureSession();
     stopDemoFlow();
-    renderDemoTranscript(1);
+    demoMessages = [];
+    demoRunning = true;
+    renderDemoTranscript();
     show("demo");
-    let idx = 2;
-    demoTimer = setInterval(() => {
-      const lineIndex = idx - 1;
-      renderDemoTranscript(idx);
-      speakDemoLine(DEMO_SCRIPT[lineIndex]);
-      idx++;
-      if (idx > DEMO_SCRIPT.length) {
-        clearInterval(demoTimer);
-        demoTimer = null;
+    setStatus("Demo in progress…");
+    for (let i = 0; i < DEMO_TURNS.length; i++) {
+      if (!demoRunning) break;
+      const alexText = DEMO_TURNS[i];
+      demoMessages.push({ who: "Alex", text: alexText });
+      renderDemoTranscript();
+      avatarSendCommand(alexText);
+      let danaReply = "";
+      try {
+        const result = await api("POST", "/sessions/" + sid + "/practice", { utterance: alexText, demo_mode: true });
+        danaReply = (result && result.counterpart_reply) ? result.counterpart_reply
+                  : (result && result.reply) ? result.reply : "";
+      } catch (e) { /* continue demo even if a turn fails */ }
+      if (danaReply) {
+        demoMessages.push({ who: "Dana", text: danaReply });
+        renderDemoTranscript();
+        avatarSendCommand(danaReply);
       }
-    }, 1800);
-    setStatus("Watching the demonstration…");
-  } catch (e) { setStatus("Error: " + e.message); }
+      if (i < DEMO_TURNS.length - 1 && demoRunning) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+    demoRunning = false;
+    setStatus("Demo complete. Take your seat to practise.");
+    const snapBtn = $("save-evidence-snap");
+    if (snapBtn) snapBtn.hidden = false;
+  } catch (e) { setStatus("Error: " + e.message); demoRunning = false; }
+});
+
+$("skip-demo") && $("skip-demo").addEventListener("click", () => {
+  demoRunning = false;
+  setStatus("Demo skipped. Take your seat to practise.");
+});
+
+$("save-evidence-snap") && $("save-evidence-snap").addEventListener("click", () => {
+  try {
+    const ts = Date.now();
+    const html = document.documentElement.outerHTML;
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "sahai-stage-8-evidence-" + ts + ".html";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+  } catch (e) {
+    const btn = $("save-evidence-snap");
+    if (btn) btn.hidden = true;
+  }
 });
 
 $("back-to-lobby").addEventListener("click", () => { stopDemoFlow(); show("landing"); });
@@ -1009,6 +1074,9 @@ async function doSendUtterance(text) {
       $("dana-caption").textContent = danaLines[danaLines.length - 1].utterance;
     }
     setStatus(reply.hidden_need_revealed ? "Dana has revealed a constraint." : "Keep probing.");
+    // Stage 8: have Dana's avatar speak her reply when Napster is connected
+    const counterpartReply = reply && reply.counterpart_reply ? reply.counterpart_reply : "";
+    if (counterpartReply) { avatarSendCommand(counterpartReply); }
   } catch (e) { setStatus("Error: " + e.message); }
   finally { setThinking(false); $("send-utterance").disabled = false; }
 }
