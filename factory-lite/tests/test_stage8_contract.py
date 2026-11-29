@@ -84,13 +84,13 @@ def _port_in_use(port):
 # ---------------------------------------------------------------------------
 
 class TestSendCommandOnPracticeReply(unittest.TestCase):
-    """Verify that app/ui.py calls sendCommand with trigger_response: true
-    when the practice route returns a counterpart_reply.
+    """Verify that app/ui.py calls sendCommand when the practice route returns a counterpart_reply.
 
     Stage 7 delivers Dana's reply as a text string; Stage 8 bridges that text
     to Dana's Napster avatar. The frontend must call the Napster Companion SDK's
-    sendCommand after receiving counterpart_reply, passing trigger_response: true
-    so the avatar speaks the text aloud.
+    sendCommand after receiving counterpart_reply with trigger_response: false
+    (P0 ruling 2026-11-29) so the avatar speaks the text without generating
+    an extra LLM follow-up turn.
     """
 
     @classmethod
@@ -110,13 +110,24 @@ class TestSendCommandOnPracticeReply(unittest.TestCase):
             "counterpart_reply to the Napster avatar via sendCommand",
         )
 
-    def test_trigger_response_true_present(self):
-        """The sendCommand call must include trigger_response: true."""
+    def test_trigger_response_false_present(self):
+        """The sendCommand call must use trigger_response: false.
+
+        P0 architectural ruling (2026-11-29): trigger_response:true caused the
+        Napster agent to generate its own LLM turn after speaking each committed
+        line, making the audio diverge from the Sah transcript. The flag is now
+        false so the avatar speaks the text and stops without improvising.
+        """
         self.assertIn(
+            "trigger_response: false",
+            self.source,
+            "app/ui.py does not set trigger_response: false in the sendCommand call; "
+            "the avatar must speak committed text only and must not generate an extra LLM turn",
+        )
+        self.assertNotIn(
             "trigger_response: true",
             self.source,
-            "app/ui.py does not set trigger_response: true in the sendCommand call; "
-            "the avatar will not speak without this flag",
+            "app/ui.py still contains trigger_response: true; the P0 fix must have been reverted",
         )
 
     def test_send_message_type_present(self):
