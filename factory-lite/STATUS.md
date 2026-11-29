@@ -32,5 +32,6 @@ Post-Stage-12 pipeline (2026-11-29):
   Builder dispatched LITE-S10-BUILD-01.
 - PR #132: Stage 10 build SHIPPED (LITE-S10-BUILD-01). Alex and Dana portraits embedded in AVATAR_FRAME_PAGE as base64 data-URIs. 8/8 tests passed. dev-v3 HEAD: 623a00d.
 - PR #133: Stage 13 contract tests MERGED (LITE-S13-ENTER-KEY-01, sah-stage4a-verifier). 5 Stage 13 assertions deliberately red on base 5a67168; Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped (pre-existing DEMO_SCRIPT regression). dev-v3 HEAD: 1c8084c.
-  Builder dispatched LITE-S13-BUILD-01 (base 1c8084c).
-Next: Stage 13 build, Stage 14 contract, Stage 6 rebaseline. Run start.ps1 from PowerShell to load credentials.
+- PR #134: Stage 13 build SHIPPED (LITE-S13-BUILD-01). keydown listener on #practice-input — Enter submits; Shift/Ctrl/Meta+Enter excluded. 7 passed, 4 skipped. dev-v3 HEAD: bc362d8.
+Stage 13 shipped 2026-11-29. Enter key now submits in the practice chat.
+Next: Stage 14 contract (LITE-S14-MUTE-DEMO-01 pending from verifier), Stage 6 rebaseline. Run start.ps1 from PowerShell to load credentials.
