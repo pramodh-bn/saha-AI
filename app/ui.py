@@ -799,7 +799,7 @@ function avatarSendCommand(text) {
         data: {
           role: "system",
           text: text,
-          trigger_response: true,
+          trigger_response: false,
           delay: false,
         },
       });
