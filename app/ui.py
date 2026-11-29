@@ -3,7 +3,16 @@
 OFFLINE MODE: the counterpart is a deterministic stand-in. The Napster avatar is
 opt-in only: nothing connects on page load. Without server-side credentials the
 avatar shows an honest "offline fallback" label and no live claim is made.
+
+Stage 11 adds ``GET /avatar-frame``, a standalone iframe document that mounts one
+Napster avatar per JavaScript context (the SDK is single-widget per window). The
+parent demo page drives each frame with ``postMessage``.
 """
+import json
+import os
+from html import escape as html_escape
+
+from flask import Blueprint, Response, request
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -313,7 +322,7 @@ p{margin:.4rem 0}
   </div>
   <div class="demo-grid">
     <div class="demo-person">
-      <div class="avatar-frame" style="aspect-ratio:.88/1"><span class="avatar-initials">A</span><span class="avatar-live"><span></span> CANDIDATE</span></div>
+      <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>
       <div class="demo-person-label"><span class="speaker-mark alex-mark">A</span><div><strong>Alex</strong><small>Candidate</small></div></div>
     </div>
     <div class="transcript-panel">
@@ -321,7 +330,7 @@ p{margin:.4rem 0}
       <div class="demo-messages" id="demo-transcript"></div>
     </div>
     <div class="demo-person">
-      <div class="avatar-frame" style="aspect-ratio:.88/1;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"><span class="avatar-initials" style="color:rgba(180,160,230,.4)">D</span><span class="avatar-live"><span></span> HIRING MANAGER</span></div>
+      <iframe id="dana-avatar-frame" data-testid="dana-avatar-frame" src="/avatar-frame?agent=dana" allow="microphone; camera" title="Dana live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"></iframe>
       <div class="demo-person-label"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Hiring manager</small></div></div>
     </div>
   </div>
@@ -807,10 +816,66 @@ function avatarSendCommand(text) {
   } catch (e) { /* silently ignore — Napster may not be connected */ }
 }
 
+// ---- Stage 11: two-avatar demo frames ----
+// Each demo avatar lives in its own iframe so the single-widget Napster SDK
+// gets a separate window global. The parent speaks through postMessage only.
+function avatarFrame(id) {
+  return document.getElementById(id);
+}
+
+function postToAvatarFrame(id, message) {
+  const frame = avatarFrame(id);
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.postMessage(message, window.location.origin);
+  }
+}
+
+function connectDemoAvatars() {
+  if (sid === null) return;
+  const sessionMessage = { type: "session", sessionId: sid };
+  ["alex-avatar-frame", "dana-avatar-frame"].forEach((id) => {
+    const frame = avatarFrame(id);
+    if (frame) {
+      frame.addEventListener("load", () => {
+        if (sid !== null) postToAvatarFrame(id, { type: "session", sessionId: sid });
+      });
+    }
+    postToAvatarFrame(id, sessionMessage);
+  });
+}
+
+const demoAvatarReady = { alex: false, dana: false };
+
+function markDemoAvatarReady(agent) {
+  if (agent !== "alex" && agent !== "dana") return;
+  demoAvatarReady[agent] = true;
+  const frame = avatarFrame(agent + "-avatar-frame");
+  if (frame) frame.setAttribute("data-avatar-ready", "true");
+}
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin) return;
+  const alexFrame = avatarFrame("alex-avatar-frame");
+  const danaFrame = avatarFrame("dana-avatar-frame");
+  const fromKnownFrame =
+    (alexFrame && event.source === alexFrame.contentWindow) ||
+    (danaFrame && event.source === danaFrame.contentWindow);
+  if (!fromKnownFrame) return;
+  const msg = event.data || {};
+  if (msg.type === "frame-ready" && sid !== null) {
+    postToAvatarFrame(msg.agent + "-avatar-frame", { type: "session", sessionId: sid });
+  } else if (msg.type === "ready") {
+    markDemoAvatarReady(msg.agent);
+  }
+});
+
 $("start-demo").addEventListener("click", async () => {
   try {
     await ensureSession();
     stopDemoFlow();
+    demoAvatarReady.alex = false;
+    demoAvatarReady.dana = false;
+    connectDemoAvatars();
     demoMessages = [];
     demoRunning = true;
     renderDemoTranscript();
@@ -821,6 +886,7 @@ $("start-demo").addEventListener("click", async () => {
       const alexText = DEMO_TURNS[i];
       demoMessages.push({ who: "Alex", text: alexText });
       renderDemoTranscript();
+      postToAvatarFrame("alex-avatar-frame", { type: "speak", text: alexText });
       avatarSendCommand(alexText);
       let danaReply = "";
       try {
@@ -831,6 +897,7 @@ $("start-demo").addEventListener("click", async () => {
       if (danaReply) {
         demoMessages.push({ who: "Dana", text: danaReply });
         renderDemoTranscript();
+        postToAvatarFrame("dana-avatar-frame", { type: "speak", text: danaReply });
         avatarSendCommand(danaReply);
       }
       if (i < DEMO_TURNS.length - 1 && demoRunning) {
@@ -1192,3 +1259,180 @@ $("end-and-delete").addEventListener("click", async () => {
 </body>
 </html>
 """
+
+
+AVATAR_FRAME_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saha AI — live avatar</title>
+<style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
+#avatar-stage{position:relative;width:100%;height:100%;min-height:120px;display:grid;place-items:center;border-radius:10px;overflow:hidden;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))}
+#avatar-stage video{width:100%;height:100%;object-fit:cover;display:block}
+#avatar-fallback{position:absolute;inset:0;display:grid;place-items:center;padding:14px;margin:0;text-align:center;font-size:11px;line-height:1.6;color:#9baab8;background:rgba(8,16,27,.45)}
+</style>
+</head>
+<body data-agent="__AGENT__" data-agent-id="__AGENT_ID__">
+<div id="avatar-stage"><p id="avatar-fallback">Connecting live avatar…</p></div>
+<script src="/vendor/napster-companion-api/2.0.0/bundle.js"></script>
+<script>
+(function () {
+  var AGENT = __AGENT_JSON__;
+  var AGENT_ID = __AGENT_ID_JSON__;
+  var SDK_GLOBAL = "napsterCompanionApiSDK";
+  var stage = document.getElementById("avatar-stage");
+  var fallback = document.getElementById("avatar-fallback");
+  var avatar = null;
+  var sessionId = null;
+  var connecting = false;
+  var pendingSpeech = [];
+
+  function showFallback(text) {
+    fallback.textContent = text;
+    fallback.hidden = false;
+  }
+
+  function hideFallback() { fallback.hidden = true; }
+
+  function reportReady() {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "ready", agent: AGENT }, window.location.origin);
+    }
+  }
+
+  function sendNow(text) {
+    if (!avatar || typeof avatar.sendCommand !== "function" || !text) return;
+    try {
+      avatar.sendCommand({
+        type: "send_message",
+        data: {
+          role: "system",
+          text: text,
+          trigger_response: false,
+          delay: false,
+        },
+      });
+    } catch (e) { /* speech must never break the demo */ }
+  }
+
+  function speak(text) {
+    if (!text) return;
+    // The demo may start before the SDK session is live; hold lines until it is.
+    if (!avatar || typeof avatar.sendCommand !== "function") {
+      pendingSpeech.push(text);
+      return;
+    }
+    sendNow(text);
+  }
+
+  function flushSpeech() {
+    const queued = pendingSpeech.splice(0);
+    queued.forEach(sendNow);
+  }
+
+  async function postJson(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      credentials: "same-origin",
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+    return data;
+  }
+
+  async function getAvatarToken() {
+    if (!sessionId) throw new Error("no rehearsal session");
+    const base = "/api/rehearsal/sessions/" + encodeURIComponent(sessionId);
+    // The demo is an explicit opt-in: grant the same scopes the main page grants.
+    await postJson(base + "/consent", { schema: "sah.consent.v1", scope: "rehearsal", granted: true });
+    await postJson(base + "/consent", { schema: "sah.consent.v1", scope: "avatar", granted: true });
+    const conn = await postJson(base + "/napster-session", { channel_type: "webrtc", avatar: AGENT });
+    if (!conn || !conn.token) throw new Error("no avatar token");
+    return conn.token;
+  }
+
+  async function connect() {
+    if (connecting || avatar || !sessionId) return;
+    connecting = true;
+    try {
+      const SDK = window[SDK_GLOBAL];
+      if (!SDK || typeof SDK.init !== "function") throw new Error("Napster SDK unavailable");
+      avatar = await SDK.init(getAvatarToken, {
+        layout: { type: "inline", mountContainer: stage },
+        style: { view: "rectangle", accentColor: "#44d5bd" },
+        onAvatarReady: function (isReady) {
+          if (isReady === true) { hideFallback(); reportReady(); }
+        },
+        onError: function (err) {
+          showFallback("Stand-in avatar: " + String(err && err.message ? err.message : err));
+        },
+      });
+      hideFallback();
+      reportReady();
+      flushSpeech();
+    } catch (e) {
+      showFallback("Stand-in avatar: " + String(e && e.message ? e.message : e));
+    } finally {
+      connecting = false;
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.origin !== window.location.origin) return;
+    var msg = event.data || {};
+    if (msg.type === "session" && typeof msg.sessionId === "string" && msg.sessionId) {
+      sessionId = msg.sessionId;
+      connect();
+    } else if (msg.type === "speak" && typeof msg.text === "string") {
+      speak(msg.text);
+    }
+  });
+
+  if (!AGENT_ID) {
+    showFallback("Stand-in avatar: no Napster agent id configured.");
+  }
+
+  function announceFrame() {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "frame-ready", agent: AGENT }, window.location.origin);
+    }
+  }
+
+  announceFrame();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+bp = Blueprint("avatar_frames", __name__)
+
+
+@bp.route("/avatar-frame")
+def avatar_frame():
+    """Serve one standalone Napster avatar harness (one SDK context per iframe)."""
+    agent = (request.args.get("agent") or "").strip().lower()
+    if agent not in ("alex", "dana"):
+        return Response(
+            "Unknown avatar agent. Use agent=alex or agent=dana.",
+            status=400,
+            mimetype="text/plain",
+        )
+    env_name = "NAPSTER_ALEX_AGENT_ID" if agent == "alex" else "NAPSTER_AGENT_ID"
+    agent_id = (os.environ.get(env_name) or "").strip()
+    html = (
+        AVATAR_FRAME_PAGE
+        .replace("__AGENT__", agent)
+        .replace("__AGENT_JSON__", json.dumps(agent))
+        .replace("__AGENT_ID__", html_escape(agent_id, quote=True))
+        .replace("__AGENT_ID_JSON__", json.dumps(agent_id))
+    )
+    return Response(html, mimetype="text/html")
+
