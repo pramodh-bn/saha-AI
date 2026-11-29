@@ -122,6 +122,19 @@ p{margin:.4rem 0}
 /* ---- practice screen (3-column) ---- */
 .practice-heading{margin-bottom:20px}
 .practice-grid{display:grid;grid-template-columns:1fr 1.18fr 1fr;gap:13px;align-items:stretch}
+.coach-panel{margin-top:13px;border:1px solid rgba(178,201,214,.14);border-radius:14px;background:rgba(17,28,45,.82);padding:12px}
+.coach-panel-head{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.coach-panel-head strong{display:block;font-size:12px}
+.coach-panel-head small{display:block;color:#8e9daa;font-size:9px;margin-top:2px}
+.coach-hints{max-height:140px;overflow-y:auto;font-size:10px;line-height:1.6;color:#c0cbd2}
+.coach-hint{padding:7px 9px;margin:0 0 6px;border-radius:8px;background:rgba(68,213,189,.08);border:1px solid rgba(68,213,189,.16)}
+.coach-hint b{color:#7ad5c6;font-weight:700}
+.coach-placeholder{color:#82919f;font-size:10px;margin:0}
+.debrief-card{max-width:760px;width:100%;margin:0 auto;border:1px solid rgba(178,201,214,.14);border-radius:15px;background:rgba(17,28,45,.85);padding:22px}
+.debrief-card h1{font-family:Georgia,serif;font-weight:400;font-size:34px;margin:0 0 14px;letter-spacing:-.04em}
+.debrief-card h2{color:#7ad5c6;font-size:9px;letter-spacing:.14em;text-transform:uppercase;margin:18px 0 6px}
+.debrief-card ul,.debrief-card ol{margin:0;padding-left:20px;color:#c0cbd2;font-size:11px;line-height:1.7}
+.debrief-card p{color:#c0cbd2;font-size:12px;line-height:1.7}
 .practice-card{border:1px solid rgba(178,201,214,.14);border-radius:14px;background:rgba(17,28,45,.82);padding:12px;min-width:0}
 .practice-card-top{display:flex;align-items:center;justify-content:space-between;min-height:34px}
 .practice-card-top .participant-title{padding:0}
@@ -423,6 +436,17 @@ p{margin:.4rem 0}
 
   </div><!-- /practice-grid -->
 
+  <!-- Coach Alex: real-time hints for the practice attempt -->
+  <aside id="coach-alex" class="coach-panel" aria-live="polite">
+    <div class="coach-panel-head">
+      <span class="speaker-mark alex-mark">A</span>
+      <div><strong>Coach Alex</strong><small>Real-time tips</small></div>
+    </div>
+    <div id="coach-hints" class="coach-hints">
+      <p class="coach-placeholder" id="coach-placeholder">Alex is watching&hellip;</p>
+    </div>
+  </aside>
+
   <!-- Coach whisper panel -->
   <aside id="whisper-panel" class="whisper-panel" hidden aria-live="polite">
     <div class="whisper-icon">&#10024;</div>
@@ -442,6 +466,25 @@ p{margin:.4rem 0}
     <span id="turn-count">0 responses</span>
   </div>
 
+</section>
+
+<!-- ========= DEBRIEF (Stage 15) ========= -->
+<section id="debrief" class="review-screen screen-enter" hidden>
+  <div data-testid="debrief-view" id="debrief-view" class="debrief-card">
+    <div class="eyebrow"><span class="eyebrow-line"></span> SESSION COMPLETE</div>
+    <h1>Alex&rsquo;s Debrief</h1>
+    <p id="debrief-summary"></p>
+    <h2>Strengths</h2>
+    <ul id="debrief-strengths"></ul>
+    <h2>Areas to improve</h2>
+    <ul id="debrief-improvements"></ul>
+    <h2>Scripts to try next time</h2>
+    <ol id="debrief-scripts"></ol>
+    <div class="demo-bottom" style="margin-top:18px">
+      <span></span>
+      <button data-testid="practice-again" id="practice-again" class="primary-button">Practice again &#8594;</button>
+    </div>
+  </div>
 </section>
 
 <!-- ========= FEEDBACK ========= -->
@@ -529,10 +572,29 @@ let turnCount = 0;
 const $ = (id) => document.getElementById(id);
 
 // ---- screen management ----
-const SCREENS = ["landing", "demo", "practice", "feedback", "summary"];
+const SCREENS = ["landing", "demo", "practice", "debrief", "feedback", "summary"];
 function show(name) {
   SCREENS.forEach((s) => { $(s).hidden = (s !== name); });
   $("actions-bar").hidden = !(name === "practice" || name === "feedback" || name === "summary");
+  if (name === "practice") requestPracticeCamera();
+}
+
+// Stage 15: ask for the camera only when practice mounts; denial hides the stage.
+function requestPracticeCamera() {
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    const stage = document.getElementById("camera-stage");
+    if (stage) stage.style.display = "none";
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+    .then((stream) => {
+      const el = document.getElementById("camera-feed") || document.getElementById("webcam-video");
+      if (el) { el.srcObject = stream; el.play(); }
+    })
+    .catch(() => {
+      const stage = document.getElementById("camera-stage");
+      if (stage) stage.style.display = "none";
+    });
 }
 
 function setStatus(text) { $("status").textContent = text; }
@@ -1142,6 +1204,101 @@ $("send-utterance").addEventListener("click", async () => {
   await doSendUtterance(text);
 });
 
+// ---- Coach Alex hints + auto-debrief (Stage 15) ----
+function coachHintsBox() { return $("coach-hints"); }
+
+function showCoachThinking(text) {
+  const box = coachHintsBox();
+  if (!box) return;
+  box.innerHTML = "";
+  const p = document.createElement("p");
+  p.className = "coach-placeholder";
+  p.id = "coach-placeholder";
+  p.textContent = text;
+  box.appendChild(p);
+}
+
+function clearCoachHints() { showCoachThinking("Alex is watching…"); }
+
+function renderCoachHint(turn, hint) {
+  const box = coachHintsBox();
+  if (!box) return;
+  const placeholder = $("coach-placeholder");
+  if (placeholder) placeholder.remove();
+  const row = document.createElement("p");
+  row.className = "coach-hint";
+  const label = document.createElement("b");
+  label.textContent = "Turn " + turn + ": ";
+  row.appendChild(label);
+  row.appendChild(document.createTextNode(hint));
+  box.insertBefore(row, box.firstChild);
+}
+
+async function fetchCoachHint(turn) {
+  try {
+    const data = await api("GET", "/sessions/" + sid + "/coach-hint");
+    renderCoachHint(turn, (data && data.hint) ? data.hint : "(Coach unavailable)");
+  } catch (e) {
+    renderCoachHint(turn, "(Coach unavailable)");
+  }
+}
+
+function renderDebrief(data) {
+  $("debrief-summary").textContent = data.summary || "";
+  const strengths = $("debrief-strengths");
+  strengths.innerHTML = "";
+  (data.strengths || []).forEach((item) => {
+    const li = document.createElement("li");
+    li.textContent = item;
+    strengths.appendChild(li);
+  });
+  const improvements = $("debrief-improvements");
+  improvements.innerHTML = "";
+  (data.improvements || []).forEach((item) => {
+    const li = document.createElement("li");
+    li.textContent = item;
+    improvements.appendChild(li);
+  });
+  const scripts = $("debrief-scripts");
+  scripts.innerHTML = "";
+  (data.scripts || []).forEach((item) => {
+    const li = document.createElement("li");
+    li.textContent = item;
+    scripts.appendChild(li);
+  });
+}
+
+async function showAutoDebrief() {
+  $("practice-input").disabled = true;
+  $("send-utterance").disabled = true;
+  showCoachThinking("Getting Alex's feedback…");
+  try {
+    const data = await api("GET", "/sessions/" + sid + "/debrief");
+    renderDebrief(data || {});
+    show("debrief");
+  } catch (e) {
+    $("practice-input").disabled = false;
+    $("send-utterance").disabled = false;
+    setStatus("Debrief unavailable: " + e.message);
+  }
+}
+
+$("practice-again").addEventListener("click", async () => {
+  try {
+    await api("POST", "/sessions/" + sid + "/advance", { action: "practice" });
+    $("practice-input").value = "";
+    $("practice-input").disabled = false;
+    $("send-utterance").disabled = false;
+    renderTranscript([]);
+    setTurnCount(0);
+    clearCoachHints();
+    prevAccepted = false;
+    hideWhisper();
+    show("practice");
+    setStatus("New attempt. Discovery starts again.");
+  } catch (e) { setStatus("Error: " + e.message); }
+});
+
 async function doSendUtterance(text) {
   $("send-utterance").disabled = true;
   $("practice-input").value = "";
@@ -1150,7 +1307,8 @@ async function doSendUtterance(text) {
     const reply = await api("POST", "/sessions/" + sid + "/practice", { utterance: text });
     const snap = await api("GET", "/sessions/" + sid);
     renderTranscript(snap.transcript);
-    setTurnCount(snap.transcript.filter((t) => t.speaker === "user").length);
+    const userTurnCount = snap.transcript.filter((t) => t.speaker === "user").length;
+    setTurnCount(userTurnCount);
     // Update Dana caption with her latest line
     const danaLines = snap.transcript.filter((t) => t.speaker !== "user");
     if (danaLines.length > 0) {
@@ -1160,6 +1318,12 @@ async function doSendUtterance(text) {
     // Stage 8: have Dana's avatar speak her reply when Napster is connected
     const counterpartReply = reply && reply.counterpart_reply ? reply.counterpart_reply : "";
     if (counterpartReply) { avatarSendCommand(counterpartReply); }
+    // Stage 15: coaching tip after the exchange, then auto-debrief at six turns.
+    await fetchCoachHint(userTurnCount);
+    if (userTurnCount >= 6) {
+      await showAutoDebrief();
+      return;
+    }
   } catch (e) { setStatus("Error: " + e.message); }
   finally { setThinking(false); $("send-utterance").disabled = false; }
 }
