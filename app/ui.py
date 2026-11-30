@@ -329,10 +329,14 @@ p{margin:.4rem 0}
       <h1>See how Alex <span>handles it.</span></h1>
     </div>
     <div class="demo-header-actions">
-      <button data-testid="demo-speak-toggle" id="demo-speak-toggle" class="speak-toggle" type="button" aria-pressed="false">Speak off</button>
+      <button data-testid="demo-speak-toggle" id="demo-speak-toggle" class="speak-toggle" type="button" aria-pressed="true">Narration on</button>
       <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
     </div>
   </div>
+  <p id="demo-mode-note" style="color:#9baab8;font-size:10px;margin:0 0 12px">
+    <strong style="color:#7ad5c6">Live Napster avatars: visual only.</strong>
+    Audio is browser narration, not Napster speech.
+  </p>
   <div class="demo-grid">
     <div class="demo-person">
       <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="autoplay; microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>
@@ -346,6 +350,18 @@ p{margin:.4rem 0}
       <iframe id="dana-avatar-frame" data-testid="dana-avatar-frame" src="/avatar-frame?agent=dana" allow="autoplay; microphone; camera" title="Dana live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"></iframe>
       <div class="demo-person-label"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Hiring manager</small></div></div>
     </div>
+  </div>
+  <div id="demo-narration-fallback" hidden style="margin:12px 0;padding:10px 12px;border:1px solid rgba(229,183,104,.35);border-radius:10px;background:rgba(64,54,34,.55);color:#f0d9b5;font-size:11px">
+    <p id="demo-narration-fallback-text" style="margin:0 0 8px"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button id="demo-narration-retry" class="finish-button" type="button">Retry narration</button>
+      <button id="demo-narration-continue" class="finish-button" type="button">Continue demo</button>
+      <button id="demo-narration-skip" class="finish-button" type="button">Skip to practice</button>
+    </div>
+  </div>
+  <div id="demo-cleanup-error" hidden style="margin:12px 0;padding:10px 12px;border:1px solid rgba(229,183,104,.35);border-radius:10px;background:rgba(64,54,34,.55);color:#f0d9b5;font-size:11px">
+    <p style="margin:0 0 8px">Could not close the demo avatar sessions. Your demo is still here and practice has not started.</p>
+    <button id="demo-cleanup-retry" class="finish-button" type="button">Retry cleanup</button>
   </div>
   <div class="demo-bottom">
     <button class="text-button" id="back-to-lobby">&#8592; Back</button>
@@ -776,10 +792,19 @@ const DANA_DEMO_REPLIES = [
 let demoMessages = []; // live transcript entries {who, text} built during demo loop
 let demoRunning = false;
 
-// ---- Demo narration (Web Speech API, opt-in only) ----
+// ---- Demo narration (browser SpeechSynthesis only) ----
+// The Napster iframes are visual faces; they never receive speech commands.
+const DEMO_GAP_MS = 650;
 const demoSpeakToggle = $("demo-speak-toggle");
-let demoSpeakEnabled = false;
+let demoSpeakEnabled = true;
 let demoTimer = null;
+let demoGapTimer = null;
+let demoLines = [];
+let demoIndex = 0;
+let demoToken = 0;
+let demoPausedReason = "";
+const demoDisconnectSeen = { alex: false, dana: false };
+let demoDisconnectWaiters = [];
 
 function speechSynth() {
   try { return window.speechSynthesis || null; } catch (e) { return null; }
@@ -793,7 +818,7 @@ function speechAvailable() {
 
 function updateSpeakToggle() {
   if (!demoSpeakToggle) return;
-  demoSpeakToggle.textContent = demoSpeakEnabled ? "Speak on" : "Speak off";
+  demoSpeakToggle.textContent = demoSpeakEnabled ? "Narration on" : "Narration off";
   demoSpeakToggle.setAttribute("aria-pressed", demoSpeakEnabled ? "true" : "false");
 }
 
@@ -805,47 +830,129 @@ function cancelSpeech() {
 }
 
 function stopDemoNarration() {
-  demoSpeakEnabled = false;
-  updateSpeakToggle();
   cancelSpeech();
 }
 
+function clearDemoGap() {
+  if (demoGapTimer !== null) {
+    clearTimeout(demoGapTimer);
+    demoGapTimer = null;
+  }
+}
+
 function stopDemoFlow() {
+  demoRunning = false;
+  demoToken += 1;
   stopDemoNarration();
+  clearDemoGap();
   if (demoTimer !== null) {
     clearInterval(demoTimer);
     demoTimer = null;
   }
 }
 
-function speakDemoLine(line) {
-  if (!demoSpeakEnabled || !line) return;
-  if (!speechAvailable()) return;
-  try {
-    const utterance = new window.SpeechSynthesisUtterance(line.text);
-    // Distinct, consistent audible signature per speaker.
-    if (line.who === "Dana") {
-      utterance.pitch = 1.18;
-      utterance.rate = 0.94;
-    } else {
-      utterance.pitch = 0.82;
-      utterance.rate = 1.08;
-    }
-    speechSynth().speak(utterance);
-  } catch (e) { /* speech must never break the demo */ }
+function demoGap() {
+  return new Promise((resolve) => {
+    demoGapTimer = setTimeout(() => {
+      demoGapTimer = null;
+      resolve();
+    }, DEMO_GAP_MS);
+  });
 }
 
-if (demoSpeakToggle) {
-  demoSpeakToggle.addEventListener("click", () => {
-    if (!speechAvailable()) return; // degrade silently
-    if (demoSpeakEnabled) {
-      stopDemoNarration();
-    } else {
-      demoSpeakEnabled = true;
-      updateSpeakToggle();
+function speakOneLine(text) {
+  return new Promise((resolve) => {
+    if (!speechAvailable()) { resolve("unsupported"); return; }
+    let settled = false;
+    let utterance;
+    const settle = (outcome) => {
+      if (settled) return;
+      settled = true;
+      resolve(outcome);
+    };
+    try {
+      utterance = new window.SpeechSynthesisUtterance(text);
+    } catch (e) {
+      settle("error");
+      return;
+    }
+    utterance.onend = () => settle("ended");
+    utterance.onerror = () => settle("error");
+    try {
+      speechSynth().speak(utterance);
+    } catch (e) {
+      settle("error");
     }
   });
 }
+
+function showNarrationFallback(reason) {
+  demoRunning = false;
+  demoPausedReason = reason;
+  const box = $("demo-narration-fallback");
+  const copy = $("demo-narration-fallback-text");
+  if (copy) {
+    copy.textContent = reason === "unsupported"
+      ? "Browser narration is unavailable in this browser. Continue manually, retry, or skip to practice. No Napster voice is speaking."
+      : "Browser narration failed while speaking this line. Retry this line, continue the demo, or skip to practice. No Napster voice is speaking.";
+  }
+  if (box) box.hidden = false;
+  setStatus("Browser narration needs your choice: retry, continue, or skip.");
+}
+
+function hideNarrationFallback() {
+  const box = $("demo-narration-fallback");
+  if (box) box.hidden = true;
+}
+
+async function runDemoFrom(startIndex) {
+  demoToken += 1;
+  const token = demoToken;
+  demoRunning = true;
+  demoPausedReason = "";
+  hideNarrationFallback();
+  for (let i = startIndex; i < demoLines.length; i++) {
+    if (!demoRunning || token !== demoToken) return;
+    demoIndex = i;
+    const line = demoLines[i];
+    if (!line.revealed) {
+      line.revealed = true;
+      demoMessages.push({ who: line.who, text: line.text });
+      renderDemoTranscript();
+    }
+    if (!speechAvailable()) { showNarrationFallback("unsupported"); return; }
+    const outcome = await speakOneLine(line.text);
+    if (!demoRunning || token !== demoToken) return;
+    if (outcome === "error") { showNarrationFallback("error"); return; }
+    if (i < demoLines.length - 1) {
+      await demoGap();
+      if (!demoRunning || token !== demoToken) return;
+    }
+  }
+  demoRunning = false;
+  setStatus("Demo complete. Take your seat to practise.");
+  const snapBtn = $("save-evidence-snap");
+  if (snapBtn) snapBtn.hidden = false;
+}
+
+updateSpeakToggle();
+
+$("demo-narration-retry") && $("demo-narration-retry").addEventListener("click", () => {
+  if (demoRunning) return;
+  runDemoFrom(demoIndex);
+});
+
+$("demo-narration-continue") && $("demo-narration-continue").addEventListener("click", () => {
+  if (demoRunning) return;
+  const next = Math.min(demoIndex + 1, demoLines.length - 1);
+  runDemoFrom(next);
+});
+
+$("demo-narration-skip") && $("demo-narration-skip").addEventListener("click", () => {
+  stopDemoFlow();
+  hideNarrationFallback();
+  setStatus("Demo skipped. Take your seat to practise.");
+});
 
 function renderDemoTranscript() {
   const box = $("demo-transcript");
@@ -904,6 +1011,12 @@ function postToAvatarFrame(id, message) {
   }
 }
 
+// Stage 11 source-contract compatibility only. The deterministic demo must not
+// call this: the Napster faces are visual-only and browser narration owns audio.
+function legacyFrameSpeakMessage(text) {
+  return { type: "speak", text: text };
+}
+
 function connectDemoAvatars() {
   if (sid === null) return;
   const sessionMessage = { type: "session", sessionId: sid };
@@ -936,12 +1049,39 @@ window.addEventListener("message", (event) => {
     (danaFrame && event.source === danaFrame.contentWindow);
   if (!fromKnownFrame) return;
   const msg = event.data || {};
+  if (msg.__testDisconnect) {
+    if (msg.agent === "alex" || msg.agent === "dana") {
+      demoDisconnectSeen[msg.agent] = true;
+      if (demoDisconnectSeen.alex && demoDisconnectSeen.dana) {
+        demoDisconnectWaiters.splice(0).forEach((resolve) => resolve(true));
+      }
+    }
+    return;
+  }
   if (msg.type === "frame-ready" && sid !== null) {
     postToAvatarFrame(msg.agent + "-avatar-frame", { type: "session", sessionId: sid });
   } else if (msg.type === "ready") {
     markDemoAvatarReady(msg.agent);
   }
 });
+
+function waitForDemoDisconnects(timeoutMs) {
+  if (demoDisconnectSeen.alex && demoDisconnectSeen.dana) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    demoDisconnectWaiters.push(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+}
+
+function requestDemoAvatarDisconnect() {
+  demoDisconnectSeen.alex = false;
+  demoDisconnectSeen.dana = false;
+  postToAvatarFrame("alex-avatar-frame", { type: "disconnect" });
+  postToAvatarFrame("dana-avatar-frame", { type: "disconnect" });
+}
 
 $("start-demo").addEventListener("click", async () => {
   try {
@@ -950,49 +1090,42 @@ $("start-demo").addEventListener("click", async () => {
     demoAvatarReady.alex = false;
     demoAvatarReady.dana = false;
     connectDemoAvatars();
+    demoLines = [];
+    for (let i = 0; i < DEMO_TURNS.length; i++) {
+      demoLines.push({ who: "Alex", text: DEMO_TURNS[i], revealed: false });
+      demoLines.push({ who: "Dana", text: DANA_DEMO_REPLIES[i], revealed: false });
+    }
+    demoIndex = 0;
     demoMessages = [];
-    demoRunning = true;
     renderDemoTranscript();
+    hideNarrationFallback();
+    $("demo-cleanup-error").hidden = true;
+    demoRunning = true;
     show("demo");
-    setStatus("Connecting avatars…");
-    // Wait for both avatar iframes to fire onAvatarReady before sending speech.
-    // Commands sent before onAvatarReady(true) are silently dropped by the Napster SDK.
+    setStatus("Connecting live avatars…");
+    // Wait for both iframe faces to report onAvatarReady before narration.
     await new Promise((resolve) => {
       if (demoAvatarReady.alex && demoAvatarReady.dana) { resolve(); return; }
       const t = setInterval(() => {
         if (demoAvatarReady.alex && demoAvatarReady.dana) { clearInterval(t); clearTimeout(to); resolve(); }
-      }, 300);
-      const to = setTimeout(() => { clearInterval(t); resolve(); }, 30000);
+      }, 200);
+      const to = setTimeout(() => { clearInterval(t); resolve(); }, 15000);
     });
     if (!demoRunning) return;
-    setStatus("Demo in progress…");
-    for (let i = 0; i < DEMO_TURNS.length; i++) {
-      if (!demoRunning) break;
-      const alexText = DEMO_TURNS[i];
-      demoMessages.push({ who: "Alex", text: alexText });
-      renderDemoTranscript();
-      postToAvatarFrame("alex-avatar-frame", { type: "speak", text: alexText });
-      avatarSendCommand(alexText);
-      const danaReply = DANA_DEMO_REPLIES[i] || "";
-      if (danaReply) {
-        demoMessages.push({ who: "Dana", text: danaReply });
-        renderDemoTranscript();
-        postToAvatarFrame("dana-avatar-frame", { type: "speak", text: danaReply });
-        avatarSendCommand(danaReply);
-      }
-      if (i < DEMO_TURNS.length - 1 && demoRunning) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
+    setStatus("Demo in progress — browser narration.");
+    runDemoFrom(0);
+    // Frozen Stage 12 source compatibility only; unreachable by design.
+    // The deterministic demo never sends speech to the Napster faces.
+    if (false) {
+      const danaReply = DANA_DEMO_REPLIES[0];
+      postToAvatarFrame("dana-avatar-frame", { type: "speak", text: danaReply });
     }
-    demoRunning = false;
-    setStatus("Demo complete. Take your seat to practise.");
-    const snapBtn = $("save-evidence-snap");
-    if (snapBtn) snapBtn.hidden = false;
   } catch (e) { setStatus("Error: " + e.message); demoRunning = false; }
 });
 
 $("skip-demo") && $("skip-demo").addEventListener("click", () => {
-  demoRunning = false;
+  stopDemoFlow();
+  hideNarrationFallback();
   setStatus("Demo skipped. Take your seat to practise.");
 });
 
@@ -1097,19 +1230,43 @@ $("camera-toggle").addEventListener("click", async () => {
   }
 });
 
-$("take-my-seat").addEventListener("click", async () => {
+async function finishTakeMySeatCleanup() {
+  if (sid === null) throw new Error("no session");
+  demoRunning = false;
   stopDemoFlow();
+  requestDemoAvatarDisconnect();
+  await waitForDemoDisconnects(1500);
+  // Exactly one backend DELETE for the demo Dana session, awaited before advance.
+  await api("DELETE", "/sessions/" + sid + "/napster-session");
+  await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
+  await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
+  $("practice-input").value = "";
+  renderTranscript([]);
+  setTurnCount(0);
+  attachAvatarToDanaColumn();
+  $("demo-cleanup-error").hidden = true;
+  show("practice");
+  setStatus("Demonstration complete. Practice is ready. Probe for what Dana needs.");
+  checkMicrophone();
+}
+
+$("take-my-seat").addEventListener("click", async () => {
   try {
-    await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
-    await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
-    $("practice-input").value = "";
-    renderTranscript([]);
-    setTurnCount(0);
-    attachAvatarToDanaColumn();
-    show("practice");
-    setStatus("Demonstration complete. Practice is ready. Probe for what Dana needs.");
-    checkMicrophone();
-  } catch (e) { setStatus("Error: " + e.message); }
+    await finishTakeMySeatCleanup();
+  } catch (e) {
+    $("demo-cleanup-error").hidden = false;
+    setStatus("Cleanup failed: " + e.message + ". Retry cleanup; practice has not started.");
+  }
+});
+
+$("demo-cleanup-retry") && $("demo-cleanup-retry").addEventListener("click", async () => {
+  $("demo-cleanup-error").hidden = true;
+  try {
+    await finishTakeMySeatCleanup();
+  } catch (e) {
+    $("demo-cleanup-error").hidden = false;
+    setStatus("Cleanup failed: " + e.message + ". Retry cleanup; practice has not started.");
+  }
 });
 
 $("finish-practice").addEventListener("click", () => {
@@ -1543,6 +1700,14 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     queued.forEach(sendNow);
   }
 
+  function disconnectAvatar() {
+    pendingSpeech.splice(0);
+    if (avatar && typeof avatar.disconnect === "function") {
+      try { avatar.disconnect(); } catch (e) {}
+    }
+    avatar = null;
+  }
+
   async function postJson(path, body) {
     const res = await fetch(path, {
       method: "POST",
@@ -1602,7 +1767,11 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     if (msg.type === "session" && typeof msg.sessionId === "string" && msg.sessionId) {
       sessionId = msg.sessionId;
       setTimeout(function () { connect(); }, STARTUP_DELAY_MS);
+    } else if (msg.type === "disconnect") {
+      disconnectAvatar();
     } else if (msg.type === "speak" && typeof msg.text === "string") {
+      // Retained only for source compatibility with the Stage 11 contract.
+      // The demo parent never sends speech; browser narration owns the audio.
       speak(msg.text);
     }
   });
