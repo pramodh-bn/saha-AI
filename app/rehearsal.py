@@ -33,6 +33,7 @@ SIGN_ON_TRIGGERS = ("sign-on", "sign on", "signing bonus", "flexible on sign-on"
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
 UPSTREAM_TIMEOUT_S = 15
+DEFAULT_FIREWORKS_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
 DANA_SYSTEM_PROMPT = (
     "You are Dana, a hiring manager interviewing a job candidate during a salary "
     "negotiation. You have a hard budget ceiling that you have not disclosed upfront, "
@@ -94,6 +95,10 @@ def _env(name):
     return os.environ.get(name, "").strip()
 
 
+def _model():
+    return _env("FIREWORKS_MODEL") or DEFAULT_FIREWORKS_MODEL
+
+
 def _base_url():
     return (_env("FIREWORKS_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
 
@@ -139,6 +144,33 @@ def _dana_reply_from(data):
     message = choices[0].get("message") if isinstance(choices[0], dict) else None
     content = message.get("content") if isinstance(message, dict) else None
     return content.strip() if isinstance(content, str) else ""
+
+
+def _final_text_from(data):
+    """Return final-answer text from string or structured text blocks only."""
+    if not isinstance(data, dict):
+        return ""
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") not in ("text", "output_text"):
+                continue
+            text = block.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+        return "\n".join(parts).strip()
+    return ""
 
 
 def _build_messages(attempt, probe, was_revealed):
@@ -189,7 +221,7 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
         return _counterpart_reply(attempt, probe, was_revealed), False
     messages = _build_messages(attempt, probe, was_revealed)
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": _model(),
         "messages": messages,
         "max_tokens": 120,
         "temperature": 0.6,
@@ -209,8 +241,9 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
     return reply, True
 
 
-def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5):
-    """Return one Fireworks completion's text, or "" when offline/failed."""
+def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5,
+                    reasoning_effort=""):
+    """Return one Fireworks completion's final text, or "" when offline/failed."""
     key = _env("FIREWORKS_API_KEY")
     if not key:
         return ""
@@ -218,7 +251,7 @@ def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5
     if not _base_is_acceptable(base):
         return ""
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": _model(),
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},
@@ -226,6 +259,8 @@ def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5
         "max_tokens": max_tokens,
         "temperature": temperature,
     }
+    if reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
     headers = {
         "Authorization": "Bearer " + key,
         "Content-Type": "application/json",
@@ -237,7 +272,7 @@ def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5
     )
     if status not in (200, 201):
         return ""
-    return _dana_reply_from(data)
+    return _final_text_from(data)
 
 
 def _parse_debrief(raw):
@@ -404,7 +439,10 @@ def coach_hint(session_id):
             'Alex said: "%s"\nDana replied: "%s"\n\nWhat is your coaching tip for Alex?'
             % (last_user, last_counterpart)
         )
-        hint = _fireworks_text(COACH_SYSTEM_PROMPT, user_content, max_tokens=90, temperature=0.6)
+        hint = _fireworks_text(
+            COACH_SYSTEM_PROMPT, user_content,
+            max_tokens=512, temperature=0.2, reasoning_effort="low",
+        )
         if not hint:
             hint = COACH_HINTS_FALLBACK[(turn_number - 1) % len(COACH_HINTS_FALLBACK)]
         return jsonify({"hint": hint}), 200
@@ -428,7 +466,10 @@ def debrief(session_id):
             lines.append("%s: %s" % (who, entry.get("utterance", "")))
         user_content = "\n".join(lines)
         parsed = _parse_debrief(
-            _fireworks_text(DEBRIEF_SYSTEM_PROMPT, user_content, max_tokens=600, temperature=0.3)
+            _fireworks_text(
+                DEBRIEF_SYSTEM_PROMPT, user_content,
+                max_tokens=600, temperature=0.3, reasoning_effort="low",
+            )
         )
         if parsed is None:
             parsed = copy.deepcopy(DEBRIEF_FALLBACK)
