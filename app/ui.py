@@ -732,14 +732,19 @@ function practiceConnectConnecting() {
   setPracticeConnectStatus("Connecting Dana…");
   const cta = $("practice-connect");
   if (cta) { cta.hidden = false; cta.disabled = true; }
+  const legacy = $("napster-connect");
+  if (legacy) legacy.disabled = true;
   const retry = $("practice-connect-retry");
   if (retry) retry.hidden = true;
 }
 
 function practiceConnectReady() {
+  practiceConnectInFlight = false;
   setPracticeConnectStatus("Dana connected");
   const cta = $("practice-connect");
   if (cta) { cta.hidden = true; cta.disabled = true; }
+  const legacy = $("napster-connect");
+  if (legacy) { legacy.hidden = true; legacy.disabled = true; }
   const retry = $("practice-connect-retry");
   if (retry) retry.hidden = true;
   $("practice-input").disabled = false;
@@ -747,9 +752,12 @@ function practiceConnectReady() {
 }
 
 function practiceConnectFailed() {
+  practiceConnectInFlight = false;
   setPracticeConnectStatus("Dana is not connected");
   const cta = $("practice-connect");
   if (cta) { cta.hidden = true; cta.disabled = false; }
+  const legacy = $("napster-connect");
+  if (legacy) { legacy.hidden = false; legacy.disabled = false; }
   const retry = $("practice-connect-retry");
   if (retry) retry.hidden = false;
 }
@@ -800,7 +808,6 @@ async function startPracticeConnect() {
         setAvatarStatus("offline fallback", "unavailable", false);
         setAvatarLabel(fallbackLabel());
         window.__napsterAvatarReady = false;
-        practiceConnectInFlight = false;
         practiceConnectFailed();
       },
     });
@@ -809,8 +816,6 @@ async function startPracticeConnect() {
     setAvatarLabel(fallbackLabel());
     window.__napsterAvatarReady = false;
     practiceConnectFailed();
-  } finally {
-    practiceConnectInFlight = false;
   }
   return true;
 }
