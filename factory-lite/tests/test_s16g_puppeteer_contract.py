@@ -213,6 +213,60 @@ FAKE_SDK_JS = r"""
 })();
 """
 
+AUDIO_ISOLATION_INIT = r"""
+// Harness isolation: run before any page/app script. Windows native
+// SpeechSynthesis ignores Chromium's --mute-audio, so replace the host-audio
+// path with a deterministic no-op and record harmless counters.
+(function () {
+  window.__audioIsolation = { installed: false, speak: 0, cancel: 0 };
+  var marker = window.__audioIsolation;
+  function noopSpeak() { marker.speak += 1; }
+  function noopCancel() { marker.cancel += 1; }
+  try {
+    var synth = window.speechSynthesis;
+    var patched = false;
+    if (synth) {
+      try {
+        Object.defineProperty(synth, "speak", {
+          value: noopSpeak, configurable: true, writable: true
+        });
+        Object.defineProperty(synth, "cancel", {
+          value: noopCancel, configurable: true, writable: true
+        });
+        patched = true;
+      } catch (inner) {}
+      if (!patched) {
+        try { synth.speak = noopSpeak; synth.cancel = noopCancel; patched = true; }
+        catch (inner2) {}
+      }
+      if (!patched) {
+        // Native property shape: swap in a safe stand-in object.
+        var standin = {
+          speak: noopSpeak,
+          cancel: noopCancel,
+          pause: function () {},
+          resume: function () {},
+          getVoices: function () { return []; },
+          pending: false,
+          speaking: false,
+          paused: false,
+          onvoiceschanged: null
+        };
+        try {
+          Object.defineProperty(window, "speechSynthesis", {
+            value: standin, configurable: true, writable: true
+          });
+          patched = true;
+        } catch (inner3) {}
+      }
+    }
+    marker.installed = patched;
+  } catch (e) {
+    marker.installed = false;
+  }
+})();
+"""
+
 DIGEST_INIT = r"""
 (function () {
   try {
@@ -387,6 +441,8 @@ class Harness:
 
     def context(self):
         context = self.browser.new_context()
+        # Isolation script is registered first so it runs before any app code.
+        context.add_init_script(AUDIO_ISOLATION_INIT)
         context.add_init_script(DIGEST_INIT)
         context.route(
             SDK_ROUTE,
@@ -1111,6 +1167,36 @@ class TestFallbackPreserved(DemoEnvMixin):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["headers"].get("X-Api-Key"), PRACTICE_KEY,
                          "unprovisioned demo did not use the practice credential")
+
+
+class TestHarnessAudioIsolation(unittest.TestCase):
+    """The harness installs a no-op host-audio path before app scripts run."""
+
+    def test_host_audio_is_intercepted_before_app_scripts(self):
+        context = _HARNESS.context()
+        page = context.new_page()
+        try:
+            page.goto(_HARNESS.base_url + "/")
+            marker = page.evaluate(
+                "() => window.__audioIsolation || {installed: false}"
+            )
+
+            self.assertTrue(
+                marker.get("installed"),
+                "host-audio interception was not installed before app scripts",
+            )
+            before = marker.get("speak", 0)
+            page.evaluate(
+                "() => { try { window.speechSynthesis.speak("
+                "new window.SpeechSynthesisUtterance('isolation-probe')); } catch (e) {} }"
+            )
+            after = page.evaluate("() => window.__audioIsolation.speak")
+            self.assertEqual(
+                after, before + 1,
+                "speak was not replaced by the deterministic no-op interceptor",
+            )
+        finally:
+            context.close()
 
 
 class TestS16gCumulativeSubset(unittest.TestCase):
