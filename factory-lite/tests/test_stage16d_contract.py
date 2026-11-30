@@ -1,20 +1,25 @@
 """Stage 16d regression contract — demo disconnect + practice allocation.
 
-Task: LITE-S16d-DEMO-DISCONNECT-01. Focused static checks only; no server.
+Task: LITE-S16d-DEMO-DISCONNECT-01. Static checks + one behavior-level server test.
 
 Verifies:
 1. take-my-seat sends DELETE /napster-session to backend before advancing.
 2. take-my-seat does not advance when DELETE fails (early return on catch).
 3. Demo avatar iframes receive {type:"disconnect"} postMessage before DELETE.
 4. AVATAR_FRAME_PAGE disconnect handler calls avatar.disconnect() and nulls avatar.
-5. Demo loop staggers Alex → Dana with a gap (no simultaneous sends).
+5. Demo loop staggers Alex -> Dana with a gap (no simultaneous sends).
 6. coach suggestion extraction handles text-completion format (choices[0].text).
 7. coach suggestion extraction handles chat-completion format (choices[0].message.content).
 8. coach error logging does not log "message" key (may echo user content).
+9. Behavior: demo allocation -> DELETE -> practice allocation succeeds (not already_connected).
+10. Behavior: failed vendor DELETE returns 502 and leaves handle retained.
 """
+import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 UI_SRC = (REPO / "app" / "ui.py").read_text(encoding="utf-8")
@@ -114,6 +119,117 @@ class CoachSuggestionExtraction(unittest.TestCase):
             None,
         )
         self.assertIsNone(err_log_line, "coach.py must not include 'message' in err_info logging")
+
+
+APP_DIR = REPO / "app"
+_flask_app = None
+_flask_available = None
+
+
+def _check_flask():
+    global _flask_available
+    if _flask_available is None:
+        try:
+            import flask  # noqa: F401
+            _flask_available = True
+        except ImportError:
+            _flask_available = False
+    return _flask_available
+
+
+def _get_app():
+    global _flask_app
+    if _flask_app is None:
+        if str(APP_DIR) not in sys.path:
+            sys.path.insert(0, str(APP_DIR))
+        import main as _main
+        _main.app.config["TESTING"] = True
+        _flask_app = _main.app
+    return _flask_app
+
+
+MOCK_TOKEN = "tok_test_abc"
+MOCK_CONN_ID = "conn_test_123"
+MOCK_VENDOR_OK = (200, {"token": MOCK_TOKEN, "connection": {"id": MOCK_CONN_ID}})
+MOCK_VENDOR_DELETE_OK = (204, None)
+MOCK_VENDOR_DELETE_FAIL = (500, None)
+
+
+@unittest.skipUnless(_check_flask(), "Flask not installed in this interpreter; run with py -3.12")
+class NapsterAllocationCycle(unittest.TestCase):
+    """Behavior-level: allocation -> DELETE -> re-allocation uses Flask test client."""
+
+    def setUp(self):
+        _get_app()  # ensures APP_DIR is on sys.path
+        import state as _state
+        import napster as _napster
+        _state._sessions.clear()
+        _napster._state.clear()
+
+    def _create_session(self):
+        import state as _state
+        sess = _state.create_session()
+        return sess["session_id"]
+
+    def test_delete_then_reallocate_succeeds(self):
+        """POST -> DELETE -> POST must return 200 (not 409 already_connected)."""
+        app = _get_app()
+        sid = self._create_session()
+        with app.test_client() as c:
+            os.environ["NAPSTER_API_KEY"] = "test_key"
+            os.environ["NAPSTER_AGENT_ID"] = "test_agent"
+            os.environ["NAPSTER_BASE_URL"] = "https://test.napster.invalid"
+            try:
+                with patch("napster._send") as mock_send:
+                    mock_send.return_value = MOCK_VENDOR_OK
+                    r1 = c.post(
+                        f"/api/rehearsal/sessions/{sid}/napster-session",
+                        json={"channel_type": "webrtc", "avatar": "dana"},
+                    )
+                    self.assertEqual(r1.status_code, 200, "first allocation failed: %s" % r1.get_json())
+
+                    mock_send.return_value = MOCK_VENDOR_DELETE_OK
+                    r2 = c.delete(f"/api/rehearsal/sessions/{sid}/napster-session")
+                    self.assertEqual(r2.status_code, 200, "DELETE failed: %s" % r2.get_json())
+                    self.assertEqual(r2.get_json().get("status"), "destroyed")
+
+                    mock_send.return_value = MOCK_VENDOR_OK
+                    r3 = c.post(
+                        f"/api/rehearsal/sessions/{sid}/napster-session",
+                        json={"channel_type": "webrtc", "avatar": "dana"},
+                    )
+                    self.assertEqual(r3.status_code, 200,
+                        "re-allocation after DELETE returned %d (expected 200, got %s)" % (
+                            r3.status_code, r3.get_json()))
+            finally:
+                for k in ("NAPSTER_API_KEY", "NAPSTER_AGENT_ID", "NAPSTER_BASE_URL"):
+                    os.environ.pop(k, None)
+
+    def test_failed_delete_returns_502_retains_handle(self):
+        """When vendor DELETE fails, endpoint returns 502 and handle is retained."""
+        app = _get_app()
+        sid = self._create_session()
+        with app.test_client() as c:
+            os.environ["NAPSTER_API_KEY"] = "test_key"
+            os.environ["NAPSTER_AGENT_ID"] = "test_agent"
+            os.environ["NAPSTER_BASE_URL"] = "https://test.napster.invalid"
+            try:
+                with patch("napster._send") as mock_send:
+                    mock_send.return_value = MOCK_VENDOR_OK
+                    c.post(
+                        f"/api/rehearsal/sessions/{sid}/napster-session",
+                        json={"channel_type": "webrtc", "avatar": "dana"},
+                    )
+                    mock_send.return_value = MOCK_VENDOR_DELETE_FAIL
+                    r2 = c.delete(f"/api/rehearsal/sessions/{sid}/napster-session")
+                    self.assertEqual(r2.status_code, 502,
+                        "failed vendor DELETE should return 502, got %d" % r2.status_code)
+                    data = r2.get_json()
+                    self.assertEqual(data.get("connection_retained"), True,
+                        "failed teardown must retain handle for retry")
+            finally:
+                for k in ("NAPSTER_API_KEY", "NAPSTER_AGENT_ID", "NAPSTER_BASE_URL"):
+                    os.environ.pop(k, None)
 
 
 if __name__ == "__main__":

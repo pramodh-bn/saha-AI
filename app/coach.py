@@ -79,9 +79,20 @@ def _send(url, headers, body):
         # Log status and safe fields from the response body (never the Authorization header)
         err_info = {}
         if isinstance(data, dict):
-            for k in ("error", "code", "status", "type"):
-                if k in data:
-                    err_info[k] = data[k]
+            # Log only bounded scalar values; never the raw 'error' object
+            # (may contain 'message' that echoes user/request content)
+            for k in ("code", "status", "type"):
+                v = data.get(k)
+                if isinstance(v, (str, int, float)):
+                    err_info[k] = v
+            error_obj = data.get("error")
+            if isinstance(error_obj, dict):
+                for k in ("code", "type"):
+                    v = error_obj.get(k)
+                    if isinstance(v, (str, int, float)):
+                        err_info["error." + k] = v
+            elif isinstance(error_obj, (str, int)):
+                err_info["error"] = error_obj
         logger.warning("[coach] upstream %s://%s returned HTTP %d — %s", parts.scheme, parts.hostname, status, err_info or "(no json body)")
     return status, data
 

@@ -965,7 +965,7 @@ $("start-demo").addEventListener("click", async () => {
     });
     if (!demoRunning) return;
     setStatus("Demo in progress…");
-    // Each turn: Alex speaks first, then Dana responds after a gap so they don't overlap.
+    // Each turn: Alex speaks first, then Dana responds after a gap so they do not overlap.
     // 6 s intra-turn gap (Alex → Dana); 6 s inter-turn gap (Dana → next Alex).
     for (let i = 0; i < DEMO_TURNS.length; i++) {
       if (!demoRunning) break;
@@ -1100,6 +1100,7 @@ $("camera-toggle").addEventListener("click", async () => {
 });
 
 $("take-my-seat").addEventListener("click", async () => {
+  demoRunning = false;
   stopDemoFlow();
   // Send SDK disconnect to both demo iframes
   postToAvatarFrame("dana-avatar-frame", { type: "disconnect" });
@@ -1531,9 +1532,9 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       avatar.sendCommand({
         type: "send_message",
         data: {
-          role: "user",
+          role: "system",
           text: text,
-          trigger_response: true,
+          trigger_response: false,
           delay: false,
         },
       });
