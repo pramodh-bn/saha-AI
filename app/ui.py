@@ -576,6 +576,7 @@ p{margin:.4rem 0}
 
 <script>
 "use strict";
+const DEMO_PROVISIONED = __DEMO_PROVISIONED_JSON__;
 let sid = null;
 let avatarConnectionId = null;
 let avatarInstance = null;
@@ -685,12 +686,12 @@ async function loadSdk() {
   return window[SDK_GLOBAL];
 }
 
-function fallbackLabel(reason) {
-  return "Stand-in avatar (offline fallback): " + reason + ". No live avatar is connected.";
+function fallbackLabel() {
+  return "Stand-in avatar (offline fallback). No live avatar is connected.";
 }
 
 async function getAvatarToken() {
-  const conn = await api("POST", "/sessions/" + sid + "/napster-session", { channel_type: "webrtc", avatar: "dana" });
+  const conn = await api("POST", "/sessions/" + sid + "/napster-session", { channel_type: "webrtc", avatar: "dana", purpose: "practice" });
   avatarConnectionId = conn.connection_id;
   return conn.token;
 }
@@ -731,12 +732,12 @@ $("napster-connect").addEventListener("click", async () => {
       },
       onError: (err) => {
         setAvatarStatus("offline fallback", "unavailable", false);
-        setAvatarLabel(fallbackLabel(String(err && err.message ? err.message : err)));
+        setAvatarLabel(fallbackLabel());
       },
     });
   } catch (e) {
     setAvatarStatus("offline fallback", "unavailable", false);
-    setAvatarLabel(fallbackLabel(e.message));
+    setAvatarLabel(fallbackLabel());
   }
 });
 
@@ -808,6 +809,73 @@ let demoSpeechSettle = null;
 let demoPausedReason = "";
 const demoDisconnectSeen = { alex: false, dana: false };
 let demoDisconnectWaiters = [];
+
+// ---- Stage 16g: Puppeteer talk serialization (demo-provisioned only) ----
+// Each scripted line is one SDK `talk` command in the owning iframe. The parent
+// reveals on matching `started`, completes only on matching `ended`, and pauses
+// on any provider failure or missing event.
+let demoTalkActive = null;
+let demoTalkResolve = null;
+let demoTalkStartTimer = null;
+let demoTalkEndTimer = null;
+const demoTalkAttempts = {};
+
+function clearTalkTimers() {
+  if (demoTalkStartTimer !== null) {
+    clearTimeout(demoTalkStartTimer);
+    demoTalkStartTimer = null;
+  }
+  if (demoTalkEndTimer !== null) {
+    clearTimeout(demoTalkEndTimer);
+    demoTalkEndTimer = null;
+  }
+}
+
+function settleTalk(outcome) {
+  clearTalkTimers();
+  demoTalkActive = null;
+  const resolve = demoTalkResolve;
+  demoTalkResolve = null;
+  if (resolve) resolve(outcome);
+}
+
+function talkIdFor(index) {
+  const line = demoLines[index];
+  const agent = line && line.who ? line.who.toLowerCase() : "line";
+  const attempt = demoTalkAttempts[index] || 0;
+  const base = "demo-talk-" + index + "-" + agent;
+  return attempt === 0 ? base : base + "-r" + attempt;
+}
+
+function revealDemoLine(index) {
+  const line = demoLines[index];
+  if (!line || line.revealed) return;
+  line.revealed = true;
+  demoMessages.push({ who: line.who, text: line.text });
+  renderDemoTranscript();
+}
+
+function issueTalk(index) {
+  const line = demoLines[index];
+  const agent = line.who.toLowerCase();
+  const talkId = talkIdFor(index);
+  clearTalkTimers();
+  demoTalkActive = { index, agent, talkId, started: false };
+  return new Promise((resolve) => {
+    demoTalkResolve = resolve;
+    postToAvatarFrame(agent + "-avatar-frame", {
+      type: "talk",
+      talkId: talkId,
+      text: line.text,
+    });
+    demoTalkStartTimer = setTimeout(() => {
+      demoTalkStartTimer = null;
+      if (demoTalkActive && demoTalkActive.index === index) {
+        settleTalk("missing_start");
+      }
+    }, 6000);
+  });
+}
 
 function speechSynth() {
   try { return window.speechSynthesis || null; } catch (e) { return null; }
@@ -973,8 +1041,58 @@ async function beginDemoAfterAvatarReady() {
     return;
   }
   demoStarted = true;
+  if (DEMO_PROVISIONED) {
+    setStatus("Demo in progress — live Napster voices.");
+    runPuppeteerDemoFrom(0);
+    return;
+  }
   setStatus("Demo in progress — browser narration.");
   runDemoFrom(0);
+}
+
+function pausePuppeteerTalk(outcome) {
+  demoRunning = false;
+  demoPausedReason = "talk";
+  let reason = "The live avatar reported an error while speaking this line.";
+  if (outcome === "canceled") {
+    reason = "The live avatar canceled this line.";
+  } else if (outcome === "missing_start") {
+    reason = "The live avatar never confirmed this line started.";
+  } else if (outcome === "missing_end") {
+    reason = "The live avatar never confirmed this line finished.";
+  }
+  const box = $("demo-narration-fallback");
+  const copy = $("demo-narration-fallback-text");
+  if (copy) {
+    copy.textContent = reason + " Retry this line, continue the demo, or skip to practice. No further line will start until you choose.";
+  }
+  if (box) box.hidden = false;
+  setStatus("Live avatar needs your choice: retry, continue, or skip.");
+}
+
+async function runPuppeteerDemoFrom(startIndex) {
+  demoRunning = true;
+  demoPausedReason = "";
+  hideNarrationFallback();
+  for (let i = startIndex; i < demoLines.length; i++) {
+    if (!demoRunning) return;
+    demoIndex = i;
+    const outcome = await issueTalk(i);
+    if (!demoRunning) return;
+    if (outcome === "ended") {
+      if (i < demoLines.length - 1) {
+        await demoGap();
+        if (!demoRunning) return;
+      }
+      continue;
+    }
+    pausePuppeteerTalk(outcome);
+    return;
+  }
+  demoRunning = false;
+  setStatus("Demo complete. Take your seat to practise.");
+  const snapBtn = $("save-evidence-snap");
+  if (snapBtn) snapBtn.hidden = false;
 }
 
 async function runDemoFrom(startIndex) {
@@ -1047,6 +1165,11 @@ $("demo-narration-retry") && $("demo-narration-retry").addEventListener("click",
     beginDemoAfterAvatarReady();
     return;
   }
+  if (demoPausedReason === "talk") {
+    demoTalkAttempts[demoIndex] = (demoTalkAttempts[demoIndex] || 0) + 1;
+    runPuppeteerDemoFrom(demoIndex);
+    return;
+  }
   runDemoFrom(demoIndex);
 });
 
@@ -1054,6 +1177,16 @@ $("demo-narration-continue") && $("demo-narration-continue").addEventListener("c
   if (demoRunning) return;
   if (demoPausedReason === "avatars") {
     runDemoFrom(demoIndex);
+    return;
+  }
+  if (demoPausedReason === "talk") {
+    if (demoIndex >= demoLines.length - 1) {
+      demoRunning = false;
+      hideNarrationFallback();
+      setStatus("Demo complete. Take your seat to practise.");
+      return;
+    }
+    runPuppeteerDemoFrom(demoIndex + 1);
     return;
   }
   const next = Math.min(demoIndex + 1, demoLines.length - 1);
@@ -1170,12 +1303,50 @@ window.addEventListener("message", (event) => {
     }
     return;
   }
+  if (msg.type === "talk_state_changed") {
+    handleDemoTalkState(msg);
+    return;
+  }
+  if (msg.type === "talk_error") {
+    if (demoTalkActive && msg.agent === demoTalkActive.agent) {
+      settleTalk("error");
+    }
+    return;
+  }
   if (msg.type === "frame-ready" && sid !== null) {
     postToAvatarFrame(msg.agent + "-avatar-frame", { type: "session", sessionId: sid });
   } else if (msg.type === "ready") {
     markDemoAvatarReady(msg.agent);
   }
 });
+
+function handleDemoTalkState(msg) {
+  const active = demoTalkActive;
+  if (!active) return;
+  if (msg.agent !== active.agent || msg.talk_id !== active.talkId) return;
+  const state = String(msg.state || "");
+  if (state === "started") {
+    if (active.started) return;
+    active.started = true;
+    if (demoTalkStartTimer !== null) {
+      clearTimeout(demoTalkStartTimer);
+      demoTalkStartTimer = null;
+    }
+    revealDemoLine(active.index);
+    demoTalkEndTimer = setTimeout(() => {
+      demoTalkEndTimer = null;
+      if (demoTalkActive === active) settleTalk("missing_end");
+    }, 10000);
+  } else if (state === "ended") {
+    if (!active.started) {
+      settleTalk("missing_start");
+      return;
+    }
+    settleTalk("ended");
+  } else if (state === "canceled") {
+    settleTalk("canceled");
+  }
+}
 
 function waitForDemoDisconnects(timeoutMs) {
   if (demoDisconnectSeen.alex && demoDisconnectSeen.dana) return Promise.resolve(true);
@@ -1210,6 +1381,10 @@ $("start-demo").addEventListener("click", async () => {
     demoIndex = 0;
     demoSpokenIndex = -1;
     demoStarted = false;
+    clearTalkTimers();
+    demoTalkActive = null;
+    demoTalkResolve = null;
+    Object.keys(demoTalkAttempts).forEach((key) => { delete demoTalkAttempts[key]; });
     demoMessages = [];
     renderDemoTranscript();
     hideNarrationFallback();
@@ -1337,6 +1512,17 @@ async function finishTakeMySeatCleanup() {
   if (sid === null) throw new Error("no session");
   demoRunning = false;
   demoToken += 1;
+  // Cancel the active Puppeteer talk in its owning iframe before any destroy.
+  if (demoTalkActive) {
+    postToAvatarFrame(demoTalkActive.agent + "-avatar-frame", { type: "cancel" });
+  }
+  clearTalkTimers();
+  demoTalkActive = null;
+  if (demoTalkResolve) {
+    const resolveTalk = demoTalkResolve;
+    demoTalkResolve = null;
+    resolveTalk("canceled");
+  }
   stopDemoFlow();
   requestDemoAvatarDisconnect();
   const confirmed = await waitForDemoDisconnects(3000);
@@ -1746,6 +1932,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
 (function () {
   var AGENT = __AGENT_JSON__;
   var AGENT_ID = __AGENT_ID_JSON__;
+  var DEMO_PROVISIONED = __DEMO_JSON__;
   var SDK_GLOBAL = "napsterCompanionApiSDK";
   var stage = document.getElementById("avatar-stage");
   var fallback = document.getElementById("avatar-fallback");
@@ -1753,6 +1940,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   var sessionId = null;
   var connecting = false;
   var pendingSpeech = [];
+  var activeTalkId = null;
   // Stagger demo iframe SDK init: alex=0 ms, dana=4000 ms. Prevents concurrent
   // getToken() calls that trigger Napster vendor_rate_limited / cooldown errors.
   var STARTUP_DELAY_MS = AGENT === "dana" ? 4000 : 0;
@@ -1805,6 +1993,32 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   function flushSpeech() {
     const queued = pendingSpeech.splice(0);
     queued.forEach(sendNow);
+  }
+
+  function handleSdkData(evt) {
+    if (!evt || evt.event !== "talk_state_changed") return;
+    var data = evt.data || {};
+    var talkId = data.talk_id;
+    var state = data.state;
+    if (typeof talkId !== "string" || typeof state !== "string") return;
+    if (talkId !== activeTalkId) return;
+    if (["preparing", "started", "in_progress", "ended", "canceled"].indexOf(state) === -1) return;
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({
+        type: "talk_state_changed",
+        agent: AGENT,
+        talk_id: talkId,
+        state: state,
+      }, window.location.origin);
+    }
+    if (state === "ended" || state === "canceled") { activeTalkId = null; }
+  }
+
+  function handleSdkError(err) {
+    showFallback("Live avatar unavailable. Stand-in avatar only.");
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "talk_error", agent: AGENT }, window.location.origin);
+    }
   }
 
   function disconnectAvatar() {
@@ -1864,7 +2078,11 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     // The demo is an explicit opt-in: grant the same scopes the main page grants.
     await postJson(base + "/consent", { schema: "sah.consent.v1", scope: "rehearsal", granted: true });
     await postJson(base + "/consent", { schema: "sah.consent.v1", scope: "avatar", granted: true });
-    const conn = await postJson(base + "/napster-session", { channel_type: "webrtc", avatar: AGENT });
+    const conn = await postJson(base + "/napster-session", {
+      channel_type: "webrtc",
+      avatar: AGENT,
+      purpose: DEMO_PROVISIONED ? "demo" : "practice",
+    });
     if (!conn || !conn.token) throw new Error("no avatar token");
     return conn.token;
   }
@@ -1875,7 +2093,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     try {
       const SDK = window[SDK_GLOBAL];
       if (!SDK || typeof SDK.init !== "function") throw new Error("Napster SDK unavailable");
-      avatar = await SDK.init(getAvatarToken, {
+      var initOptions = {
         layout: { type: "inline", mountContainer: stage },
         style: { view: "rectangle", accentColor: "#44d5bd" },
         onAvatarReady: function (isReady) {
@@ -1883,16 +2101,22 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
             if (avatar && typeof avatar.muteMic === "function") avatar.muteMic(); // re-assert speak-only
             hideFallback();
             reportReady();
-            flushSpeech(); // drain queued speech only after avatar is ready to receive commands
+            if (!DEMO_PROVISIONED) {
+              flushSpeech(); // browser-narration fallback only
+            }
           }
         },
-        onError: function (err) {
-          showFallback("Stand-in avatar: " + String(err && err.message ? err.message : err));
-        },
-      });
+        onData: function (evt) { handleSdkData(evt); },
+        onError: function (err) { handleSdkError(err); },
+      };
+      if (DEMO_PROVISIONED) {
+        // Puppeteer demo: the avatar must stay live for the whole scripted demo.
+        initOptions.features = { inactiveTimeout: { enabled: false } };
+      }
+      avatar = await SDK.init(getAvatarToken, initOptions);
       if (typeof avatar.muteMic === "function") avatar.muteMic(); // speak-only
     } catch (e) {
-      showFallback("Stand-in avatar: " + String(e && e.message ? e.message : e));
+      showFallback("Live avatar unavailable. Stand-in avatar only.");
     } finally {
       connecting = false;
     }
@@ -1906,6 +2130,21 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       setTimeout(function () { connect(); }, STARTUP_DELAY_MS);
     } else if (msg.type === "disconnect") {
       disconnectAvatar();
+    } else if (msg.type === "talk") {
+      if (!DEMO_PROVISIONED || typeof msg.talkId !== "string" || typeof msg.text !== "string") return;
+      if (!avatar || typeof avatar.sendCommand !== "function") return;
+      activeTalkId = msg.talkId;
+      try {
+        avatar.sendCommand({
+          type: "talk",
+          data: { talkId: msg.talkId, text: msg.text },
+        });
+      } catch (e) { /* talk failure is surfaced by the parent timeout/onError */ }
+    } else if (msg.type === "cancel") {
+      activeTalkId = null;
+      if (avatar && typeof avatar.sendCommand === "function") {
+        try { avatar.sendCommand({ type: "cancel" }); } catch (e) {}
+      }
     } else if (msg.type === "speak" && typeof msg.text === "string") {
       // Retained only for source compatibility with the Stage 11 contract.
       // The demo parent never sends speech; browser narration owns the audio.
@@ -1913,7 +2152,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     }
   });
 
-  if (!AGENT_ID) {
+  if (!DEMO_PROVISIONED && !AGENT_ID) {
     showFallback("Stand-in avatar: no Napster agent id configured.");
   }
 
@@ -1943,6 +2182,18 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
 bp = Blueprint("avatar_frames", __name__)
 
 
+def _demo_provisioned():
+    """True only when all three demo credentials are present."""
+    return all(
+        (os.environ.get(name) or "").strip()
+        for name in (
+            "NAPSTER_DEMO_API_KEY",
+            "NAPSTER_DEMO_ALEX_AGENT_ID",
+            "NAPSTER_DEMO_DANA_AGENT_ID",
+        )
+    )
+
+
 @bp.route("/avatar-frame")
 def avatar_frame():
     """Serve one standalone Napster avatar harness (one SDK context per iframe)."""
@@ -1953,14 +2204,17 @@ def avatar_frame():
             status=400,
             mimetype="text/plain",
         )
+    demo = _demo_provisioned()
     env_name = "NAPSTER_ALEX_AGENT_ID" if agent == "alex" else "NAPSTER_AGENT_ID"
-    agent_id = (os.environ.get(env_name) or "").strip()
+    # Demo frames route by avatar; no vendor id is embedded in a demo document.
+    agent_id = "" if demo else (os.environ.get(env_name) or "").strip()
     html = (
         AVATAR_FRAME_PAGE
         .replace("__AGENT__", agent)
         .replace("__AGENT_JSON__", json.dumps(agent))
         .replace("__AGENT_ID__", html_escape(agent_id, quote=True))
         .replace("__AGENT_ID_JSON__", json.dumps(agent_id))
+        .replace("__DEMO_JSON__", "true" if demo else "false")
     )
     return Response(html, mimetype="text/html")
 

@@ -8,6 +8,12 @@ environment at request time:
   NAPSTER_ALEX_AGENT_ID   optional; when set, the alex avatar allocates against
                           this agent independently of dana
 
+Stage 16g adds explicit purpose-scoped routing. ``purpose`` is ``"demo"`` or
+``"practice"``. Demo credentials live only in
+``NAPSTER_DEMO_API_KEY``/``NAPSTER_DEMO_ALEX_AGENT_ID``/
+``NAPSTER_DEMO_DANA_AGENT_ID``; practice keeps the original variables. The two
+credential sets never cross.
+
 Two avatars share one session but keep independent connection state, cooldown
 and vendor handles. Without key and the selected avatar's agent id the adapter
 reports OFFLINE and makes no upstream call.
@@ -40,6 +46,9 @@ RETRY_DELAY_S = 0.5
 COOLDOWN_S = 10.0
 ALLOWED_SIMULATED_ERRORS = ("post_allocation_failure",)
 AVATARS = ("dana", "alex")
+PURPOSES = ("demo", "practice")
+DEMO_VARS = ("NAPSTER_DEMO_API_KEY", "NAPSTER_DEMO_ALEX_AGENT_ID",
+             "NAPSTER_DEMO_DANA_AGENT_ID")
 
 bp = Blueprint("napster", __name__, url_prefix="/api/rehearsal")
 _state_lock = threading.Lock()
@@ -48,14 +57,46 @@ _state_lock = threading.Lock()
 _state = {}
 
 
-def _config(avatar="dana"):
+def _demo_configured():
+    """True when any demo variable exists (purpose must then be explicit)."""
+    return any(_env(name) for name in DEMO_VARS)
+
+
+def _demo_provisioned():
+    """True only when the complete demo credential set is present."""
+    return all(_env(name) for name in DEMO_VARS)
+
+
+def demo_provisioned():
+    """Publicly report whether the demo credential set is complete."""
+    return _demo_provisioned()
+
+
+def _purpose_config(avatar, purpose):
     base = request_base_url()
-    key = _env("NAPSTER_API_KEY")
-    if avatar == "alex":
-        agent = _env("NAPSTER_ALEX_AGENT_ID")
+    if purpose == "demo":
+        key = _env("NAPSTER_DEMO_API_KEY")
+        if avatar == "alex":
+            agent = _env("NAPSTER_DEMO_ALEX_AGENT_ID")
+        else:
+            agent = _env("NAPSTER_DEMO_DANA_AGENT_ID")
     else:
-        agent = _env("NAPSTER_AGENT_ID")
+        key = _env("NAPSTER_API_KEY")
+        if avatar == "alex":
+            agent = _env("NAPSTER_ALEX_AGENT_ID")
+        else:
+            agent = _env("NAPSTER_AGENT_ID")
     return base, key, agent
+
+
+def _config(avatar="dana", purpose="practice"):
+    return _purpose_config(avatar, purpose)
+
+
+def _key_for_purpose(purpose):
+    if purpose == "demo":
+        return _env("NAPSTER_DEMO_API_KEY")
+    return _env("NAPSTER_API_KEY")
 
 
 def _store_key(session_id, avatar):
@@ -174,7 +215,17 @@ def create_napster_session(session_id):
     if simulate not in (None, "") and simulate not in ALLOWED_SIMULATED_ERRORS:
         return jsonify({"error": "unsupported_simulate_error"}), 400
 
-    base, key, agent = _config(avatar)
+    purpose = body.get("purpose")
+    if purpose in (None, ""):
+        if _demo_configured():
+            return jsonify({"error": "purpose_required"}), 400
+        purpose = "practice"
+    elif purpose not in PURPOSES:
+        return jsonify({"error": "unsupported_purpose"}), 400
+    if purpose == "demo" and not _demo_provisioned():
+        return jsonify({"error": "demo_unavailable"}), 503
+
+    base, key, agent = _config(avatar, purpose)
     if not key or not agent or not _base_is_acceptable(base):
         return jsonify({"status": "offline", "error": "napster_not_configured"}), 503
     store_key = _store_key(session_id, avatar)
@@ -226,12 +277,14 @@ def create_napster_session(session_id):
                         "connection_id": connection_id,
                         "base_url": base,
                         "agent_id": agent,
+                        "purpose": purpose,
                     }
             if not rolled_back:
                 vendor_store.save(store_key, {
                     "connection_id": connection_id,
                     "base_url": base,
                     "agent_id": agent,
+                    "purpose": purpose,
                 })
             return jsonify({
                 "status": "offline",
@@ -245,11 +298,13 @@ def create_napster_session(session_id):
                 "connection_id": connection_id,
                 "base_url": base,
                 "agent_id": agent,
+                "purpose": purpose,
             }
         vendor_store.save(store_key, {
             "connection_id": connection_id,
             "base_url": base,
             "agent_id": agent,
+            "purpose": purpose,
         })
         return jsonify({
             "token": token,
@@ -288,7 +343,6 @@ def destroy_connection(session_id):
     the persisted copy; failure keeps (or re-saves) the handle for a later retry
     and never raises.
     """
-    key = _env("NAPSTER_API_KEY")
     destroyed = True
     retained = False
     for avatar in AVATARS:
@@ -301,8 +355,10 @@ def destroy_connection(session_id):
         if connection is None:
             continue
 
-        avatar_destroyed = bool(key) and _upstream_delete(
-            connection["base_url"], key, connection["connection_id"]
+        purpose = connection.get("purpose") or "practice"
+        handle_key = _key_for_purpose(purpose)
+        avatar_destroyed = bool(handle_key) and _upstream_delete(
+            connection["base_url"], handle_key, connection["connection_id"]
         )
         if not avatar_destroyed:
             vendor_store.save(store_key, connection)
