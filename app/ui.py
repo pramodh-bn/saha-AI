@@ -954,6 +954,17 @@ $("start-demo").addEventListener("click", async () => {
     demoRunning = true;
     renderDemoTranscript();
     show("demo");
+    setStatus("Connecting avatars…");
+    // Wait for both avatar iframes to fire onAvatarReady before sending speech.
+    // Commands sent before onAvatarReady(true) are silently dropped by the Napster SDK.
+    await new Promise((resolve) => {
+      if (demoAvatarReady.alex && demoAvatarReady.dana) { resolve(); return; }
+      const t = setInterval(() => {
+        if (demoAvatarReady.alex && demoAvatarReady.dana) { clearInterval(t); clearTimeout(to); resolve(); }
+      }, 300);
+      const to = setTimeout(() => { clearInterval(t); resolve(); }, 30000);
+    });
+    if (!demoRunning) return;
     setStatus("Demo in progress…");
     for (let i = 0; i < DEMO_TURNS.length; i++) {
       if (!demoRunning) break;
@@ -1570,6 +1581,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
             if (avatar && typeof avatar.muteMic === "function") avatar.muteMic(); // re-assert speak-only
             hideFallback();
             reportReady();
+            flushSpeech(); // drain queued speech only after avatar is ready to receive commands
           }
         },
         onError: function (err) {
@@ -1577,9 +1589,6 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
         },
       });
       if (typeof avatar.muteMic === "function") avatar.muteMic(); // speak-only
-      hideFallback();
-      reportReady();
-      flushSpeech();
     } catch (e) {
       showFallback("Stand-in avatar: " + String(e && e.message ? e.message : e));
     } finally {
