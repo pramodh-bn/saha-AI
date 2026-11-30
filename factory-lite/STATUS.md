@@ -40,5 +40,5 @@ Stage 14 shipped 2026-11-29. Demo avatar iframes now speak-only — mic muted af
 Stages 13–15 shipped 2026-11-29/30. See individual entries above.
 P0 patches shipped 2026-11-30:
 - PR #140: Staggered Napster iframe init (dana delays 4 s) + beforeunload disconnect on demo iframes and practice avatar. Prevents concurrent getToken() vendor_rate_limited / cooldown errors and ghost-session already_connected errors on reload. dev-v3 HEAD: merged.
-- PR #141 (pending): Remove muteMic() from demo avatar iframes (LITE-S16b-UNMUTE-DEMO-01). muteMic() was silencing avatar audio output as well as mic input, causing live faces but no sound in demo. Reverts Stage 14 mute calls from AVATAR_FRAME_PAGE only.
+- PR #141 (pending): Add autoplay permission to demo iframes (LITE-S16b-AUTOPLAY-01). Browser autoplay policy blocks SDK's separate <audio autoplay> element in iframes lacking allow="autoplay". muted <video> (live face) autoplays fine; unmuted audio rejected → silence. Fix: add autoplay to both demo iframes. muteMic() calls preserved (input-only, confirmed by Napster Specialist from SDK source).
 Pending (housekeeping, not user-visible): LITE-S6-REBASELINE-01 — Stage 6 contract tests reference old DEMO_SCRIPT text removed by Stage 11/12.
