@@ -44,7 +44,8 @@ USER_AGENT = "sahai-lite/1.0"
 UPSTREAM_TIMEOUT_S = 10
 RETRY_DELAY_S = 0.5
 COOLDOWN_S = 10.0
-DELETE_PACING_S = 1.10
+DELETE_PACING_S = 2.10
+DELETE_429_RETRY_S = 2.10
 ALLOWED_SIMULATED_ERRORS = ("post_allocation_failure",)
 AVATARS = ("dana", "alex")
 PURPOSES = ("demo", "practice")
@@ -177,22 +178,32 @@ def _is_connection_not_found(data):
                for value in values)
 
 
+def _delete_succeeded(status, data):
+    """Bounded success/idempotent classification for one DELETE response."""
+    if status in (200, 202, 204, 404):
+        return True
+    return status == 400 and _is_connection_not_found(data)
+
+
 def _upstream_delete(base, key, connection_id):
     """True when the vendor no longer holds the connection (deleted or already gone).
 
     Current official Napster documentation defines the teardown endpoint as
     DELETE /public/connections/{connectionId}; 404 and the exact provider
-    ``ConnectionNotFound`` 400 marker are treated as idempotent success because
-    the connection is already gone. Any other status retains the handle.
+    ``ConnectionNotFound`` 400 marker are idempotent success. A single 429 is
+    retried once after a fixed pause; every other status retains the handle.
     """
-    status, data = _send(
-        "DELETE",
-        f"{base}/public/connections/{connection_id}",
-        _auth_headers(key),
-    )
-    if status in (200, 202, 204, 404):
+    url = f"{base}/public/connections/{connection_id}"
+    headers = _auth_headers(key)
+    status, data = _send("DELETE", url, headers)
+    if _delete_succeeded(status, data):
         return True
-    return status == 400 and _is_connection_not_found(data)
+    if status != 429:
+        return False
+    time.sleep(DELETE_429_RETRY_S)
+    status, data = _send("DELETE", url, headers)
+    return _delete_succeeded(status, data)
+
 
 
 def _entry(session_id, avatar="dana"):
