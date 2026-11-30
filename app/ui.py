@@ -1810,31 +1810,38 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   function disconnectAvatar() {
     pendingSpeech.splice(0);
     var current = avatar;
-    avatar = null;
-    var acknowledged = false;
-    function acknowledge() {
-      if (acknowledged) return;
-      acknowledged = true;
+    function post(payload) {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: "avatar-disconnected", agent: AGENT }, window.location.origin);
+        window.parent.postMessage(payload, window.location.origin);
       }
     }
-    if (!current) { acknowledge(); return; }
+    function succeed() {
+      if (avatar === current) avatar = null;
+      post({ type: "avatar-disconnected", agent: AGENT });
+    }
+    function fail() {
+      // Bounded, content-free failure event; the parent timeout blocks cleanup.
+      post({ type: "avatar-disconnect-failed", agent: AGENT });
+    }
+    if (!current) { succeed(); return; }
     var result = null;
     try {
       if (typeof current.destroy === "function") {
         result = current.destroy();
       } else if (typeof current.disconnect === "function") {
         result = current.disconnect();
+      } else {
+        fail();
+        return;
       }
     } catch (e) {
-      acknowledge();
+      fail();
       return;
     }
     if (result && typeof result.then === "function") {
-      result.then(acknowledge, acknowledge);
+      result.then(succeed, fail);
     } else {
-      acknowledge();
+      succeed();
     }
   }
 
