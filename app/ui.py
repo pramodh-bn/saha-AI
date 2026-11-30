@@ -1099,6 +1099,9 @@ $("camera-toggle").addEventListener("click", async () => {
 
 $("take-my-seat").addEventListener("click", async () => {
   stopDemoFlow();
+  // Disconnect demo Dana iframe so its Napster session slot is freed before practice Dana connects
+  postToAvatarFrame("dana-avatar-frame", { type: "disconnect" });
+  await new Promise(resolve => setTimeout(resolve, 1500));
   try {
     await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
     await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
@@ -1604,6 +1607,11 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       setTimeout(function () { connect(); }, STARTUP_DELAY_MS);
     } else if (msg.type === "speak" && typeof msg.text === "string") {
       speak(msg.text);
+    } else if (msg.type === "disconnect") {
+      if (avatar && typeof avatar.disconnect === "function") {
+        try { avatar.disconnect(); } catch (e) {}
+      }
+      avatar = null;
     }
   });
 
