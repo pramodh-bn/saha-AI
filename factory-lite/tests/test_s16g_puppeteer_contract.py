@@ -365,7 +365,10 @@ class Harness:
         from playwright.sync_api import sync_playwright
 
         self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch()
+        # Harness isolation: never let the headless browser reach the host audio
+        # device. The base app may attempt SpeechSynthesis audio even though the
+        # acceptance tests only inspect DOM/SDK state.
+        self.browser = self.playwright.chromium.launch(args=["--mute-audio"])
 
     def stop(self):
         if self.browser is not None:
