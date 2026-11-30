@@ -41,26 +41,35 @@ B. Puppeteer-safe iframe configuration (SDK boundary)
 C. Talk protocol (SDK + DOM boundary)
    The parent drives each scripted line with a ``talk`` command delivered to the
    owning iframe as ``postMessage({type: "talk", talkId, text})``. The iframe
-   forwards exactly ``avatar.sendCommand({type: "talk", data: {talk_id, text}})``.
-   ``talkId`` values are unique across the twelve turns and deterministic across
-   runs.
-   The iframe relays authentic vendor events through
-   ``opts.onTalkStateChanged({talk_id, state})`` to the parent as
-   ``postMessage({type: "talk_state_changed", agent, talk_id, state})`` where
-   ``state`` is ``started | ended | canceled | error``.
+   forwards exactly ``avatar.sendCommand({type: "talk", data: {talkId, text}})``
+   — camel-case ``talkId`` on the outbound command. ``talkId`` values are unique
+   across the twelve turns, deterministic across runs, and a retry of the same
+   line uses a fresh unique ``talkId``.
+   The real SDK 2.0.0 delivers speech events through
+   ``SDK.init(getToken, {onData(evt)})`` with ``evt.event ===
+   "talk_state_changed"`` and the state under ``evt.data`` as snake-case
+   ``talk_id``. The iframe must filter that authentic envelope and relay it to
+   the parent as ``postMessage({type: "talk_state_changed", agent, talk_id,
+   state})`` where ``state`` is one of
+   ``preparing | started | in_progress | ended | canceled``.
    * The transcript reveals a line only when the matching ``started`` arrives.
-   * Only a matching ``ended`` or ``canceled`` may complete that turn and start
-     the next line after a shared readable gap of 500-3000 ms.
-   * Stale, wrong-agent and wrong-``talk_id`` events are ignored.
+   * Only a matching ``ended`` may complete that turn and start the next line
+     after a shared readable gap of 500-3000 ms.
+   * A matching ``canceled`` must not complete the line: it pauses the demo and
+     requires an explicit user choice. Stale, wrong-agent and wrong-``talk_id``
+     events are ignored.
    * Six Alex/Dana pairs serialize with zero overlap and exact script text.
-   * A bounded error/missing-state path shows honest, user-controlled
-     retry/continue/skip and never advances the transcript on its own.
+   * Provider failures arrive through ``onError`` (or a bounded missing
+     ``started``/``ended`` timeout), not as a ``talk_state_changed`` error
+     state. They show honest user-controlled retry/continue/skip, never race the
+     transcript, and retry reissues the same line with a fresh unique ``talkId``.
 
 D. Take-my-seat
-   Cancels active talk, destroys both iframe SDK sessions, deletes both retained
-   demo vendor connections exactly once through the app boundary, and advances
-   only after confirmed cleanup. A failed teardown or DELETE retains handles,
-   blocks practice and offers a deterministic retry without reallocation.
+   Sends the documented ``cancel`` command to the iframe owning the active talk
+   before destroy, destroys both iframe SDK sessions, deletes both retained demo
+   vendor connections exactly once through the app boundary, and advances only
+   after confirmed cleanup. A failed teardown or DELETE retains handles, blocks
+   practice and offers a deterministic retry without reallocation.
 
 E. Fallback preservation
    When no demo variable is configured the merged S16f browser-narration
@@ -134,6 +143,7 @@ FAKE_SDK_JS = r"""
   window.__sendCommands = [];
   window.__talks = [];
   window.__talkAt = [];
+  window.__eventLog = [];
   window.__initOpts = null;
   var initOpts = null;
   window.napsterCompanionApiSDK = {
@@ -145,13 +155,15 @@ FAKE_SDK_JS = r"""
         muteMic: function () { window.__muted += 1; },
         sendCommand: function (cmd) {
           window.__sendCommands.push(cmd);
+          window.__eventLog.push({ kind: "command", type: cmd && cmd.type });
           if (cmd && cmd.type === "talk") {
             var data = cmd.data || {};
-            window.__talks.push({ talk_id: data.talk_id, text: data.text });
+            window.__talks.push({ talk_id: data.talkId, text: data.text });
             window.__talkAt.push(Date.now());
           }
         },
         destroy: function () {
+          window.__eventLog.push({ kind: "destroy" });
           if (window.__failDestroy) {
             return Promise.reject(new Error("synthetic destroy failure"));
           }
@@ -162,6 +174,7 @@ FAKE_SDK_JS = r"""
           return Promise.resolve();
         },
         disconnect: function () {
+          window.__eventLog.push({ kind: "disconnect" });
           window.__destroyed += 1;
           if (window.parent && window.parent !== window) {
             window.parent.postMessage({ __testDisconnect: true, agent: agent }, "*");
@@ -178,9 +191,22 @@ FAKE_SDK_JS = r"""
       return avatar;
     }
   };
+  // Authentic SDK 2.0.0 delivery: SDK.init(..., { onData(evt) }) with
+  // evt.event === "talk_state_changed" and the state under evt.data.
   window.__emitTalk = function (talkId, state) {
-    if (initOpts && typeof initOpts.onTalkStateChanged === "function") {
-      initOpts.onTalkStateChanged({ talk_id: talkId, state: state });
+    if (initOpts && typeof initOpts.onData === "function") {
+      initOpts.onData({
+        event: "talk_state_changed",
+        data: { talk_id: talkId, state: state, sentence_index: null }
+      });
+    }
+    return true;
+  };
+  // Provider/SDK failure path: SDK.init(..., { onError }) with a metadata-free
+  // synthetic error. There is no documented talk_state_changed "error" state.
+  window.__emitError = function () {
+    if (initOpts && typeof initOpts.onError === "function") {
+      initOpts.onError({ code: "synthetic_sdk_failure" });
     }
     return true;
   };
@@ -631,6 +657,19 @@ class TestTalkSerialization(DemoEnvMixin):
         talk = _talks(frames["alex"])[0]
         self.assertEqual(talk["text"], ALEX_LINES[0],
                          "Alex line 1 was not sent verbatim as a talk command")
+        raw = [
+            command for command in
+            frames["alex"].evaluate("() => window.__sendCommands || []")
+            if command.get("type") == "talk"
+        ]
+        self.assertTrue(raw, "the frame never forwarded a talk command to the SDK")
+        data = raw[0].get("data") or {}
+        self.assertIsInstance(data.get("talkId"), str,
+                              "outbound talk command has no camel-case talkId")
+        self.assertEqual(data.get("talkId"), talk["talk_id"])
+        self.assertNotIn("talk_id", data,
+                         "outbound talk command used snake-case talk_id")
+        self.assertEqual(data.get("text"), ALEX_LINES[0])
         time.sleep(0.8)
         self.assertEqual(
             _row_texts(self.page), [],
@@ -731,7 +770,7 @@ class TestTalkSerialization(DemoEnvMixin):
             commands = frames[agent].evaluate("() => window.__sendCommands || []")
             talk_types = {command.get("type") for command in commands}
             self.assertLessEqual(
-                talk_types, {"talk", "talk_cancel"},
+                talk_types, {"talk", "cancel"},
                 "%s frame issued a non-talk command: %r" % (agent, talk_types),
             )
         # Unique talk ids.
@@ -775,7 +814,7 @@ class TestTalkRecovery(DemoEnvMixin):
         self.context.close()
         super().tearDown()
 
-    def test_error_state_pauses_with_user_control(self):
+    def test_sdk_error_pauses_with_user_control(self):
         _goto_demo(self.page)
         frames = _frames(self.page)
         self.assertTrue(_wait_both_ready(self.page))
@@ -789,25 +828,17 @@ class TestTalkRecovery(DemoEnvMixin):
                 timeout=6000,
             )
         )
-        _emit(frames["alex"], talk["talk_id"], "error")
+        self.assertTrue(frames["alex"].evaluate("() => window.__emitError()"),
+                        "the fake SDK has no onError path")
         controls = _wait_for_control(self.page, r"(retry|continue|next|advance|skip)",
                                      timeout=6000)
-        self.assertTrue(controls, "no honest user-controlled recovery after a talk error")
+        self.assertTrue(controls, "no honest user-controlled recovery after an SDK error")
         rows_before = len(_row_texts(self.page))
         time.sleep(1.5)
         self.assertEqual(len(_row_texts(self.page)), rows_before,
-                         "transcript advanced after a talk error without user action")
+                         "transcript advanced after an SDK error without user action")
         self.assertEqual(_talk_count(frames["dana"]), 0,
-                         "the next turn started after a talk error without user action")
-        controls[0][0].click()
-        self.assertTrue(
-            _wait(
-                self.page,
-                "() => /skip|practice|complete|continue/i.test(document.getElementById('status').textContent)",
-                timeout=6000,
-            ),
-            "user action after a talk error did nothing",
-        )
+                         "the next turn started after an SDK error without user action")
 
     def test_missing_start_pauses_with_user_control(self):
         _goto_demo(self.page)
@@ -825,7 +856,7 @@ class TestTalkRecovery(DemoEnvMixin):
         self.assertEqual(_talk_count(frames["dana"]), 0,
                          "a missing started event advanced the demo")
 
-    def test_canceled_matching_turn_completes_and_advances(self):
+    def test_missing_end_pauses_with_user_control(self):
         _goto_demo(self.page)
         frames = _frames(self.page)
         self.assertTrue(_wait_both_ready(self.page))
@@ -839,12 +870,46 @@ class TestTalkRecovery(DemoEnvMixin):
                 timeout=6000,
             )
         )
-        self.page.evaluate("() => { window.__lastEndedAt = Date.now(); }")
-        _emit(frames["alex"], talk["talk_id"], "canceled")
+        controls = _wait_for_control(self.page, r"(retry|continue|next|advance|skip)",
+                                     timeout=13000)
+        self.assertTrue(controls, "a missing ended event did not surface user control")
+        self.assertEqual(_talk_count(frames["dana"]), 0,
+                         "a missing ended event advanced the demo")
+
+    def test_canceled_pauses_and_retry_reissues_fresh_talk_id(self):
+        _goto_demo(self.page)
+        frames = _frames(self.page)
+        self.assertTrue(_wait_both_ready(self.page))
+        self.assertTrue(_wait_talk(frames["alex"], 1))
+        first = _talks(frames["alex"])[0]
+        _emit(frames["alex"], first["talk_id"], "started")
         self.assertTrue(
-            _wait_talk(frames["dana"], 1, timeout=8000),
-            "a matching canceled event did not complete the turn",
+            _wait(
+                self.page,
+                "() => document.querySelectorAll('#demo-transcript .bubble').length === 1",
+                timeout=6000,
+            )
         )
+        _emit(frames["alex"], first["talk_id"], "canceled")
+        controls = _wait_for_control(self.page, r"(retry)", timeout=6000)
+        self.assertTrue(controls, "a canceled talk did not offer an explicit retry")
+        time.sleep(1.5)
+        self.assertEqual(_talk_count(frames["alex"]), 1,
+                         "a canceled talk auto-reissued without user action")
+        self.assertEqual(_talk_count(frames["dana"]), 0,
+                         "a canceled talk auto-advanced to the next turn")
+        self.assertEqual(len(_row_texts(self.page)), 1,
+                         "a canceled talk raced the transcript")
+        controls[0][0].click()
+        self.assertTrue(
+            _wait_talk(frames["alex"], 2, timeout=8000),
+            "retry after cancel did not reissue the line",
+        )
+        retried = _talks(frames["alex"])[1]
+        self.assertEqual(retried["text"], ALEX_LINES[0],
+                         "retry did not reissue the same exact line")
+        self.assertNotEqual(retried["talk_id"], first["talk_id"],
+                            "retry reused the canceled talkId instead of a fresh one")
 
 
 class TestTakeMySeatPuppeteer(DemoEnvMixin):
@@ -893,11 +958,31 @@ class TestTakeMySeatPuppeteer(DemoEnvMixin):
                   timeout=20000),
             "practice did not open after successful cleanup",
         )
+        active_log = frames["alex"].evaluate("() => window.__eventLog || []")
+        cancel_index = next(
+            (index for index, entry in enumerate(active_log)
+             if entry.get("kind") == "command" and entry.get("type") == "cancel"),
+            None,
+        )
+        destroy_index = next(
+            (index for index, entry in enumerate(active_log)
+             if entry.get("kind") == "destroy"),
+            None,
+        )
+        self.assertIsNotNone(
+            cancel_index,
+            "the iframe owning the active talk was not sent the documented cancel command",
+        )
+        self.assertIsNotNone(destroy_index, "active talk iframe was never destroyed")
+        self.assertLess(
+            cancel_index, destroy_index,
+            "cancel was not sent to the active talk iframe before destroy",
+        )
         for agent in ("alex", "dana"):
             commands = frames[agent].evaluate("() => window.__sendCommands || []")
-            self.assertTrue(
+            self.assertFalse(
                 any(command.get("type") == "talk_cancel" for command in commands),
-                "%s iframe was not told to cancel active talk" % agent,
+                "%s iframe used the undocumented talk_cancel command" % agent,
             )
             self.assertGreaterEqual(
                 frames[agent].evaluate("() => window.__destroyed || 0"), 1,
