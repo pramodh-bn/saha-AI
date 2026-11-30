@@ -1,7 +1,7 @@
-"""Focused offline tests for LITE-S16i bounded delete cleanup.
+"""Focused offline tests for LITE-S16i/S16k bounded delete cleanup.
 
-These tests exercise only in-process parsing and pacing. They make no network
-calls, read no credentials, and never sleep for real.
+These tests exercise only in-process parsing, retry and pacing. They make no
+network calls, read no credentials, and never sleep for real.
 """
 import sys
 from pathlib import Path
@@ -63,6 +63,56 @@ def test_upstream_delete_requires_400_and_exact_message(monkeypatch):
     assert napster._upstream_delete("http://loopback", "key", "conn") is False
 
 
+def _patch_send_sequence(monkeypatch, responses):
+    calls = []
+
+    def fake_send(*args, **kwargs):
+        calls.append(args)
+        index = min(len(calls) - 1, len(responses) - 1)
+        return responses[index]
+
+    monkeypatch.setattr(napster, "_send", fake_send)
+    return calls
+
+
+def test_429_then_200_retries_once_and_succeeds(monkeypatch):
+    _, sleeps, _ = _fake_clock(monkeypatch)
+    calls = _patch_send_sequence(monkeypatch, [(429, None), (200, None)])
+    assert napster._upstream_delete("http://loopback", "key", "conn") is True
+    assert len(calls) == 2
+    assert sleeps == [pytest.approx(2.10)]
+
+
+def test_429_then_exact_400_connection_not_found_succeeds(monkeypatch):
+    _, sleeps, _ = _fake_clock(monkeypatch)
+    calls = _patch_send_sequence(
+        monkeypatch,
+        [(429, None), (400, {"message": "ConnectionNotFound"})],
+    )
+    assert napster._upstream_delete("http://loopback", "key", "conn") is True
+    assert len(calls) == 2
+    assert sleeps == [pytest.approx(2.10)]
+
+
+def test_429_then_429_stops_after_two_calls(monkeypatch):
+    _, sleeps, _ = _fake_clock(monkeypatch)
+    calls = _patch_send_sequence(
+        monkeypatch,
+        [(429, None), (429, None), (200, None)],
+    )
+    assert napster._upstream_delete("http://loopback", "key", "conn") is False
+    assert len(calls) == 2
+    assert sleeps == [pytest.approx(2.10)]
+
+
+def test_non_429_failure_never_retries(monkeypatch):
+    _, sleeps, _ = _fake_clock(monkeypatch)
+    calls = _patch_send_sequence(monkeypatch, [(500, None)])
+    assert napster._upstream_delete("http://loopback", "key", "conn") is False
+    assert len(calls) == 1
+    assert sleeps == []
+
+
 def _fake_clock(monkeypatch):
     clock = [100.0]
     sleeps = []
@@ -117,8 +167,8 @@ def test_same_key_two_handles_are_paced(monkeypatch):
     assert napster.destroy_connection(session_id) == (True, False)
     assert len(attempts) == 2
     assert attempts[0][2] == pytest.approx(100.0)
-    assert sleeps == [pytest.approx(0.9)]
-    assert attempts[1][2] - attempts[0][2] >= 1.1 - 1e-9
+    assert sleeps == [pytest.approx(1.9)]
+    assert attempts[1][2] - attempts[0][2] >= 2.0 - 1e-9
 
 
 def test_different_keys_are_not_delayed(monkeypatch):
