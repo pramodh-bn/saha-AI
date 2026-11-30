@@ -28,7 +28,7 @@ import state
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
 UPSTREAM_TIMEOUT_S = 15
-DEFAULT_MODEL = "accounts/fireworks/models/muse-spark-open"
+DEFAULT_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
 COACH_SYSTEM_PROMPT = (
     "You are a discreet negotiation coach whispering to a job candidate during "
     "a live practice call. Suggest one concrete thing they can say or ask next. "

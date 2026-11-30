@@ -32,7 +32,7 @@ SIGN_ON_TRIGGERS = ("sign-on", "sign on", "signing bonus", "flexible on sign-on"
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
-DEFAULT_MODEL = "accounts/fireworks/models/muse-spark-open"
+DEFAULT_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
 UPSTREAM_TIMEOUT_S = 15
 DANA_SYSTEM_PROMPT = (
     "You are Dana, a hiring manager interviewing a job candidate during a salary "
