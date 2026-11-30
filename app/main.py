@@ -2,7 +2,7 @@ import os
 import subprocess
 from flask import Flask, Response, jsonify
 
-from napster import bp as napster_bp
+from napster import bp as napster_bp, demo_provisioned
 from rehearsal import bp as rehearsal_bp
 from core import bp as core_bp
 from consent import bp as consent_bp
@@ -49,7 +49,11 @@ def health():
 
 @app.route('/')
 def index():
-    return Response(PAGE, mimetype='text/html')
+    html = PAGE.replace(
+        "__DEMO_PROVISIONED_JSON__",
+        "true" if demo_provisioned() else "false",
+    )
+    return Response(html, mimetype='text/html')
 
 @app.route('/vendor/napster-companion-api/2.0.0/bundle.js')
 def napster_sdk_bundle():
