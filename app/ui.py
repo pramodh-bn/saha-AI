@@ -594,12 +594,15 @@ let turnCount = 0;
 let livePracticeRows = [];
 let livePracticeUserItems = new Set();
 let livePracticeAssistantItems = new Set();
+let livePracticeUserProcessing = new Set();
+let livePracticeAssistantProcessing = new Set();
 let livePracticePending = null;
 let livePracticeBusy = false;
 let livePracticeLocalSeq = 0;
 let livePracticeBufferedAssistant = null;
 let liveSpeechTimer = null;
 let liveTurnUserFinal = false;
+let liveTurnUserPersisted = false;
 let liveTurnUserPromise = null;
 const $ = (id) => document.getElementById(id);
 
@@ -1744,6 +1747,7 @@ function sendPracticeUserCommand(text) {
 
 function closeLiveTurn() {
   liveTurnUserFinal = false;
+  liveTurnUserPersisted = false;
   liveTurnUserPromise = null;
 }
 
@@ -1755,6 +1759,8 @@ function resetLivePracticeState() {
   livePracticeRows = [];
   livePracticeUserItems = new Set();
   livePracticeAssistantItems = new Set();
+  livePracticeUserProcessing = new Set();
+  livePracticeAssistantProcessing = new Set();
   livePracticePending = null;
   livePracticeBusy = false;
   livePracticeLocalSeq = 0;
@@ -1834,21 +1840,26 @@ async function beginLiveTypedTurn(text) {
     reconciled: false,
   };
   livePracticePending = pending;
-  liveTurnUserFinal = true;
-  liveTurnUserPromise = Promise.resolve();
+  liveTurnUserFinal = false;
+  liveTurnUserPersisted = false;
+  liveTurnUserPromise = null;
   addLivePracticeRow("user", text);
   if (!(await persistPendingTyped(pending))) {
     livePracticeBusy = false;
     showTypedPracticeFallback();
     return false;
   }
+  liveTurnUserPersisted = true;
   if (!(await sendPendingTyped(pending))) {
     livePracticeBusy = false;
     showTypedPracticeFallback();
     return false;
   }
+  liveTurnUserFinal = true;
+  liveTurnUserPromise = Promise.resolve(true);
   unlockTypedAfterEcho(itemId);
   await liveWhisperOnce(text);
+  await flushLiveBufferedAssistant();
   return true;
 }
 
@@ -1862,55 +1873,103 @@ async function retryPendingTypedTurn() {
     showTypedPracticeFallback();
     return;
   }
+  liveTurnUserPersisted = true;
   if (!(await sendPendingTyped(pending))) {
     livePracticeBusy = false;
     showTypedPracticeFallback();
     return;
   }
+  liveTurnUserFinal = true;
+  liveTurnUserPromise = Promise.resolve(true);
   unlockTypedAfterEcho(pending.itemId);
   await liveWhisperOnce(pending.text);
+  await flushLiveBufferedAssistant();
 }
 
 async function handleLiveUserFinal(text, itemId) {
-  if (livePracticeUserItems.has(itemId)) return;
-  livePracticeUserItems.add(itemId);
+  if (livePracticeUserItems.has(itemId) ||
+      livePracticeUserProcessing.has(itemId)) return;
+  livePracticeUserProcessing.add(itemId);
   const normalized = normalizeLivePracticeText(text);
   const pending = livePracticePending;
   if (pending && !pending.reconciled &&
       (pending.itemId === itemId || pending.text === normalized)) {
+    if (!(await persistPendingTyped(pending))) {
+      livePracticeUserProcessing.delete(itemId);
+      livePracticeBusy = false;
+      showTypedPracticeFallback();
+      return;
+    }
     pending.reconciled = true;
     livePracticePending = null;
     livePracticeBusy = false;
+    livePracticeUserItems.add(itemId);
+    livePracticeUserProcessing.delete(itemId);
+    liveTurnUserPersisted = true;
     liveTurnUserFinal = true;
-    liveTurnUserPromise = Promise.resolve();
+    liveTurnUserPromise = Promise.resolve(true);
     return;
   }
   livePracticePending = null;
   livePracticeBusy = false;
   liveTurnUserFinal = true;
+  liveTurnUserPersisted = false;
   const userTurn = (async () => {
     const recorded = await recordLiveItemOnce("user", text, itemId);
-    addLivePracticeRow("user", text);
-    if (recorded) {
-      await liveWhisperOnce(text);
-    } else {
-      showTypedPracticeFallback();
+    if (!recorded) {
+      livePracticeUserProcessing.delete(itemId);
+      liveTurnUserFinal = false;
+      liveTurnUserPersisted = false;
+      showLiveTranscriptUnavailable();
+      return false;
     }
+    livePracticeUserItems.add(itemId);
+    livePracticeUserProcessing.delete(itemId);
+    liveTurnUserPersisted = true;
+    addLivePracticeRow("user", text);
+    await liveWhisperOnce(text);
+    return true;
   })();
   liveTurnUserPromise = userTurn;
-  await userTurn;
-  await flushLiveBufferedAssistant();
+  const persisted = await userTurn;
+  if (persisted) {
+    await flushLiveBufferedAssistant();
+  }
 }
 
 async function handleLiveAssistantFinal(text, itemId) {
-  if (livePracticeAssistantItems.has(itemId)) return;
-  livePracticeAssistantItems.add(itemId);
+  if (livePracticeAssistantItems.has(itemId) ||
+      livePracticeAssistantProcessing.has(itemId)) return;
+  livePracticeAssistantProcessing.add(itemId);
   if (!liveTurnUserFinal) {
     livePracticeBufferedAssistant = { text: text, itemId: itemId };
+    livePracticeAssistantProcessing.delete(itemId);
     return;
   }
-  if (liveTurnUserPromise) await liveTurnUserPromise;
-  await recordLiveItemOnce("assistant", text, itemId);
+  if (liveTurnUserPromise) {
+    const persisted = await liveTurnUserPromise;
+    if (!persisted) {
+      livePracticeAssistantProcessing.delete(itemId);
+      return;
+    }
+  }
+  if (!liveTurnUserPersisted) {
+    livePracticeAssistantProcessing.delete(itemId);
+    showLiveTranscriptUnavailable();
+    return;
+  }
+  const recorded = await recordLiveItemOnce("assistant", text, itemId);
+  if (!recorded) {
+    livePracticeAssistantProcessing.delete(itemId);
+    showLiveTranscriptUnavailable();
+    return;
+  }
+  livePracticeAssistantItems.add(itemId);
+  livePracticeAssistantProcessing.delete(itemId);
+  if (livePracticeBufferedAssistant &&
+      livePracticeBufferedAssistant.itemId === itemId) {
+    livePracticeBufferedAssistant = null;
+  }
   addLivePracticeRow("assistant", text);
   await fetchCoachHint(
     livePracticeRows.filter((row) => row.speaker === "user").length || 1
@@ -1921,9 +1980,21 @@ async function handleLiveAssistantFinal(text, itemId) {
 async function flushLiveBufferedAssistant() {
   const buffered = livePracticeBufferedAssistant;
   if (!buffered) return;
+  if (liveTurnUserPromise) {
+    const persisted = await liveTurnUserPromise;
+    if (!persisted) return;
+  }
+  if (!liveTurnUserPersisted) return;
   livePracticeBufferedAssistant = null;
-  if (liveTurnUserPromise) await liveTurnUserPromise;
-  await recordLiveItemOnce("assistant", buffered.text, buffered.itemId);
+  const recorded = await recordLiveItemOnce(
+    "assistant", buffered.text, buffered.itemId
+  );
+  if (!recorded) {
+    livePracticeBufferedAssistant = buffered;
+    showLiveTranscriptUnavailable();
+    return;
+  }
+  livePracticeAssistantItems.add(buffered.itemId);
   addLivePracticeRow("assistant", buffered.text);
   await fetchCoachHint(
     livePracticeRows.filter((row) => row.speaker === "user").length || 1
