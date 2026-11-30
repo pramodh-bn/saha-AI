@@ -432,6 +432,10 @@ p{margin:.4rem 0}
           <button data-testid="send-utterance" id="send-utterance" class="send-button">Send &#8594;</button>
         </div>
       </div>
+      <p id="live-typed-fallback" hidden style="color:#f2c4a2;font-size:9px;margin-top:8px">
+        Live transcript unavailable — type instead.
+        <button type="button" id="live-typed-retry" style="font-size:9px;margin-left:6px">Retry sending</button>
+      </p>
       <div id="transcript" aria-live="polite" style="margin-top:10px;font-size:11px;max-height:220px;overflow-y:auto"></div>
     </article>
 
@@ -594,7 +598,9 @@ let livePracticePending = null;
 let livePracticeBusy = false;
 let livePracticeLocalSeq = 0;
 let livePracticeBufferedAssistant = null;
-let livePracticeFinalSeen = false;
+let liveSpeechTimer = null;
+let liveTurnUserFinal = false;
+let liveTurnUserPromise = null;
 const $ = (id) => document.getElementById(id);
 
 // ---- screen management ----
@@ -663,6 +669,7 @@ async function ensureSession() {
   if (sessionPromise === null) {
     sessionPromise = api("POST", "/sessions", {}).then((created) => {
       sid = created.session_id;
+      resetLivePracticeState();
       return sid;
     }).finally(() => { sessionPromise = null; });
   }
@@ -710,6 +717,8 @@ $("napster-connect").addEventListener("click", async () => {
   setAvatarLabel("Connecting live avatar...");
   try {
     await ensureSession();
+    resetLivePracticeState();
+    await seedLivePracticeFromSnapshot();
     // The click is the user's explicit opt-in. Grant the two consent scopes the
     // avatar/vendor path requires before requesting a live connection.
     await api("POST", "/sessions/" + sid + "/consent", { schema: "sah.consent.v1", scope: "rehearsal", granted: true });
@@ -1545,8 +1554,8 @@ async function finishTakeMySeatCleanup() {
   await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
   await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
   $("practice-input").value = "";
-  renderTranscript([]);
-  setTurnCount(0);
+  resetLivePracticeState();
+  await seedLivePracticeFromSnapshot();
   attachAvatarToDanaColumn();
   $("demo-cleanup-error").hidden = true;
   show("practice");
@@ -1690,15 +1699,16 @@ function addLivePracticeRow(speaker, text) {
   if (speaker !== "user") $("dana-caption").textContent = text;
 }
 
-async function recordLiveItem(speaker, text, itemId) {
+async function recordLiveItemOnce(speaker, text, itemId) {
   try {
     await api("POST", "/sessions/" + sid + "/transcript-record", {
       speaker: speaker,
       text: text,
       item_id: itemId,
     });
+    return true;
   } catch (e) {
-    // Recording is best-effort; the visible transcript must never hang.
+    return false;
   }
 }
 
@@ -1716,32 +1726,92 @@ function sendPracticeUserCommand(text) {
   const trigger = !!(livePracticePending &&
     livePracticePending.text === normalized &&
     !livePracticePending.reconciled);
-  avatarInstance.sendCommand({
-    type: "send_message",
-    data: {
-      role: "user",
-      text: text,
-      trigger_response: trigger,
-      delay: false,
-    },
-  });
-  return true;
+  try {
+    avatarInstance.sendCommand({
+      type: "send_message",
+      data: {
+        role: "user",
+        text: text,
+        trigger_response: trigger,
+        delay: false,
+      },
+    });
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
-function beginLiveTypedTurn(text) {
-  if (livePracticeBusy) return false;
-  livePracticeBusy = true;
-  livePracticeFinalSeen = true;
-  const itemId = "local-user-" + (++livePracticeLocalSeq);
-  livePracticePending = {
-    text: normalizeLivePracticeText(text),
-    itemId: itemId,
-    reconciled: false,
-  };
-  addLivePracticeRow("user", text);
-  recordLiveItem("user", text, itemId);
-  sendPracticeUserCommand(text);
-  liveWhisperOnce(text);
+function closeLiveTurn() {
+  liveTurnUserFinal = false;
+  liveTurnUserPromise = null;
+}
+
+function resetLivePracticeState() {
+  if (liveSpeechTimer !== null) {
+    clearTimeout(liveSpeechTimer);
+    liveSpeechTimer = null;
+  }
+  livePracticeRows = [];
+  livePracticeUserItems = new Set();
+  livePracticeAssistantItems = new Set();
+  livePracticePending = null;
+  livePracticeBusy = false;
+  livePracticeLocalSeq = 0;
+  livePracticeBufferedAssistant = null;
+  closeLiveTurn();
+  hideTypedPracticeFallback();
+  hideWhisper();
+  prevAccepted = false;
+  renderTranscript([]);
+  setTurnCount(0);
+}
+
+async function seedLivePracticeFromSnapshot() {
+  if (!sid) return;
+  try {
+    const snap = await api("GET", "/sessions/" + sid);
+    livePracticeRows = (snap.transcript || []).map((entry) => ({
+      speaker: entry.speaker,
+      utterance: entry.utterance,
+    }));
+    renderTranscript(livePracticeRows);
+    setTurnCount(livePracticeRows.filter((row) => row.speaker === "user").length);
+    const danaLines = livePracticeRows.filter((row) => row.speaker !== "user");
+    if (danaLines.length) {
+      $("dana-caption").textContent = danaLines[danaLines.length - 1].utterance;
+    }
+  } catch (e) {
+    // A snapshot is a convenience seed; an unavailable one never blocks typing.
+  }
+}
+
+function showTypedPracticeFallback() {
+  const el = $("live-typed-fallback");
+  if (el) el.hidden = false;
+  setStatus("Live transcript unavailable — type instead.");
+}
+
+function hideTypedPracticeFallback() {
+  const el = $("live-typed-fallback");
+  if (el) el.hidden = true;
+}
+
+async function persistPendingTyped(pending) {
+  if (pending.recorded) return true;
+  const ok = await recordLiveItemOnce("user", pending.text, pending.itemId);
+  if (ok) pending.recorded = true;
+  return ok;
+}
+
+async function sendPendingTyped(pending) {
+  if (pending.sent) return true;
+  const ok = sendPracticeUserCommand(pending.text);
+  if (ok) pending.sent = true;
+  return ok;
+}
+
+function unlockTypedAfterEcho(itemId) {
   const pendingId = itemId;
   setTimeout(() => {
     if (livePracticePending && livePracticePending.itemId === pendingId) {
@@ -1749,7 +1819,56 @@ function beginLiveTypedTurn(text) {
       livePracticeBusy = false;
     }
   }, 8000);
+}
+
+async function beginLiveTypedTurn(text) {
+  if (livePracticeBusy) return false;
+  livePracticeBusy = true;
+  hideTypedPracticeFallback();
+  const itemId = "local-user-" + (++livePracticeLocalSeq);
+  const pending = {
+    text: normalizeLivePracticeText(text),
+    itemId: itemId,
+    recorded: false,
+    sent: false,
+    reconciled: false,
+  };
+  livePracticePending = pending;
+  liveTurnUserFinal = true;
+  liveTurnUserPromise = Promise.resolve();
+  addLivePracticeRow("user", text);
+  if (!(await persistPendingTyped(pending))) {
+    livePracticeBusy = false;
+    showTypedPracticeFallback();
+    return false;
+  }
+  if (!(await sendPendingTyped(pending))) {
+    livePracticeBusy = false;
+    showTypedPracticeFallback();
+    return false;
+  }
+  unlockTypedAfterEcho(itemId);
+  await liveWhisperOnce(text);
   return true;
+}
+
+async function retryPendingTypedTurn() {
+  const pending = livePracticePending;
+  if (!pending || pending.reconciled || livePracticeBusy) return;
+  livePracticeBusy = true;
+  hideTypedPracticeFallback();
+  if (!(await persistPendingTyped(pending))) {
+    livePracticeBusy = false;
+    showTypedPracticeFallback();
+    return;
+  }
+  if (!(await sendPendingTyped(pending))) {
+    livePracticeBusy = false;
+    showTypedPracticeFallback();
+    return;
+  }
+  unlockTypedAfterEcho(pending.itemId);
+  await liveWhisperOnce(pending.text);
 }
 
 async function handleLiveUserFinal(text, itemId) {
@@ -1762,40 +1881,54 @@ async function handleLiveUserFinal(text, itemId) {
     pending.reconciled = true;
     livePracticePending = null;
     livePracticeBusy = false;
+    liveTurnUserFinal = true;
+    liveTurnUserPromise = Promise.resolve();
     return;
   }
   livePracticePending = null;
   livePracticeBusy = false;
-  await recordLiveItem("user", text, itemId);
-  addLivePracticeRow("user", text);
-  await liveWhisperOnce(text);
+  liveTurnUserFinal = true;
+  const userTurn = (async () => {
+    const recorded = await recordLiveItemOnce("user", text, itemId);
+    addLivePracticeRow("user", text);
+    if (recorded) {
+      await liveWhisperOnce(text);
+    } else {
+      showTypedPracticeFallback();
+    }
+  })();
+  liveTurnUserPromise = userTurn;
+  await userTurn;
   await flushLiveBufferedAssistant();
 }
 
 async function handleLiveAssistantFinal(text, itemId) {
   if (livePracticeAssistantItems.has(itemId)) return;
   livePracticeAssistantItems.add(itemId);
-  const hasUser = livePracticeRows.some((row) => row.speaker === "user");
-  if (!hasUser) {
+  if (!liveTurnUserFinal) {
     livePracticeBufferedAssistant = { text: text, itemId: itemId };
     return;
   }
-  await recordLiveItem("assistant", text, itemId);
+  if (liveTurnUserPromise) await liveTurnUserPromise;
+  await recordLiveItemOnce("assistant", text, itemId);
   addLivePracticeRow("assistant", text);
   await fetchCoachHint(
     livePracticeRows.filter((row) => row.speaker === "user").length || 1
   );
+  closeLiveTurn();
 }
 
 async function flushLiveBufferedAssistant() {
   const buffered = livePracticeBufferedAssistant;
   if (!buffered) return;
   livePracticeBufferedAssistant = null;
-  await recordLiveItem("assistant", buffered.text, buffered.itemId);
+  if (liveTurnUserPromise) await liveTurnUserPromise;
+  await recordLiveItemOnce("assistant", buffered.text, buffered.itemId);
   addLivePracticeRow("assistant", buffered.text);
   await fetchCoachHint(
     livePracticeRows.filter((row) => row.speaker === "user").length || 1
   );
+  closeLiveTurn();
 }
 
 function showLiveTranscriptUnavailable() {
@@ -1806,8 +1939,21 @@ function showLiveTranscriptUnavailable() {
 
 function handlePracticeData(evt) {
   if (!evt || typeof evt !== "object") return;
+  if (evt.event === "speech_started") {
+    if (liveSpeechTimer !== null) {
+      clearTimeout(liveSpeechTimer);
+      liveSpeechTimer = null;
+    }
+    closeLiveTurn();
+    hideTypedPracticeFallback();
+    return;
+  }
   if (evt.event === "speech_stopped") {
-    if (!livePracticeFinalSeen) showLiveTranscriptUnavailable();
+    if (liveSpeechTimer !== null) clearTimeout(liveSpeechTimer);
+    liveSpeechTimer = setTimeout(() => {
+      liveSpeechTimer = null;
+      if (!liveTurnUserFinal) showLiveTranscriptUnavailable();
+    }, 5000);
     return;
   }
   if (evt.event !== "message_received") return;
@@ -1821,13 +1967,21 @@ function handlePracticeData(evt) {
   if (typeof itemId !== "string" || !itemId) return;
   const text = cleanLivePracticeText(message.content);
   if (!text) return;
-  livePracticeFinalSeen = true;
   if (role === "user") {
+    if (liveSpeechTimer !== null) {
+      clearTimeout(liveSpeechTimer);
+      liveSpeechTimer = null;
+    }
+    hideTypedPracticeFallback();
     handleLiveUserFinal(text, itemId).catch(() => {});
   } else {
     handleLiveAssistantFinal(text, itemId).catch(() => {});
   }
 }
+
+$("live-typed-retry") && $("live-typed-retry").addEventListener("click", () => {
+  retryPendingTypedTurn();
+});
 
 // ---- Send utterance ----
 // Enter submits the message; Shift/Ctrl/Cmd+Enter keep the browser default
@@ -1951,8 +2105,8 @@ $("practice-again").addEventListener("click", async () => {
     $("practice-input").value = "";
     $("practice-input").disabled = false;
     $("send-utterance").disabled = false;
-    renderTranscript([]);
-    setTurnCount(0);
+    resetLivePracticeState();
+    await seedLivePracticeFromSnapshot();
     clearCoachHints();
     prevAccepted = false;
     hideWhisper();

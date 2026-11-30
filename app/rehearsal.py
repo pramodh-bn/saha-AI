@@ -421,6 +421,8 @@ def transcript_record(session_id):
     item_id = item_id.strip()[:200]
 
     with session["lock"]:
+        if session["state"] != "practice":
+            return jsonify({"error": "invalid_state", "state": session["state"]}), 409
         attempt = session["current"]
         recorded = attempt.setdefault("recorded_item_ids", [])
         if item_id in recorded:
