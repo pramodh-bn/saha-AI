@@ -15,27 +15,39 @@ never returned to the browser and never logged.
 import copy
 import http.client
 import json
+import logging
 import os
 import urllib.parse
 
 from flask import Blueprint, jsonify, request
 
+from rehearsal import COACH_HINTS_FALLBACK
 import state
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
 UPSTREAM_TIMEOUT_S = 15
+DEFAULT_FIREWORKS_MODEL = "accounts/fireworks/models/deepseek-v4p1-flash-1017"
+COACH_MAX_TOKENS = 512
+COACH_TEMPERATURE = 0.2
+COACH_REASONING_EFFORT = "low"
 COACH_SYSTEM_PROMPT = (
     "You are a discreet negotiation coach whispering to a job candidate during "
     "a live practice call. Suggest one concrete thing they can say or ask next. "
     "Be brief and specific."
 )
 
+LOGGER = logging.getLogger("sahai.coach")
+
 bp = Blueprint("coach", __name__, url_prefix="/api/rehearsal")
 
 
 def _env(name):
     return os.environ.get(name, "").strip()
+
+
+def _model():
+    return _env("FIREWORKS_MODEL") or DEFAULT_FIREWORKS_MODEL
 
 
 def _base_url():
@@ -89,15 +101,99 @@ def _context(attempt, turn_number):
     )
 
 
-def _suggestion_from(data):
+def _message_and_choice(data):
+    """Return (message, choice) from a chat-completions response, or (None, None)."""
     if not isinstance(data, dict):
-        return ""
+        return None, None
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
+        return None, None
+    choice = choices[0] if isinstance(choices[0], dict) else None
+    message = choice.get("message") if choice else None
+    return (message if isinstance(message, dict) else None), choice
+
+
+def _text_from_content(content):
+    """Extract final-answer text from a string or structured text blocks."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, dict):
+        text = content.get("text")
+        return text.strip() if isinstance(text, str) else ""
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            block_type = block.get("type")
+            if block_type not in ("text", "output_text"):
+                continue
+            text = block.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+        return "\n".join(parts).strip()
+    return ""
+
+
+def _suggestion_from(data):
+    """Return only the final answer text; never reasoning_content."""
+    message, _choice = _message_and_choice(data)
+    if message is None:
         return ""
-    message = choices[0].get("message") if isinstance(choices[0], dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    return content.strip() if isinstance(content, str) else ""
+    return _text_from_content(message.get("content"))
+
+
+def _finish_reason(data):
+    _message, choice = _message_and_choice(data)
+    reason = choice.get("finish_reason") if choice else None
+    return reason if isinstance(reason, str) else ""
+
+
+def _scalar(value):
+    """Return a bounded scalar string for safe diagnostics, else ''."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int, float)):
+        return str(value)[:40]
+    return ""
+
+
+def _log_metadata(status, data, note):
+    """Log bounded metadata only; never prompts, content, reasoning or secrets."""
+    message, choice = _message_and_choice(data)
+    content = message.get("content") if message else None
+    if isinstance(content, str):
+        content_type = "str"
+        content_length = len(content)
+    elif isinstance(content, list):
+        content_type = "list"
+        content_length = len(content)
+    elif content is None:
+        content_type = "none"
+        content_length = 0
+    else:
+        content_type = type(content).__name__
+        content_length = 0
+    reasoning = message.get("reasoning_content") if message else None
+    reasoning_length = len(reasoning) if isinstance(reasoning, str) else 0
+    # Only known message field names, never arbitrary provider-controlled keys.
+    allowed_keys = ("role", "content", "reasoning_content", "tool_calls")
+    message_keys = ",".join(key for key in allowed_keys if message and key in message)
+    finish_reason = _scalar(choice.get("finish_reason")) if choice else ""
+    code = _scalar(data.get("code")) if isinstance(data, dict) else ""
+    provider_status = _scalar(data.get("status")) if isinstance(data, dict) else ""
+    error_type = _scalar(data.get("type")) if isinstance(data, dict) else ""
+    LOGGER.info(
+        "%s status=%s code=%s provider_status=%s type=%s finish_reason=%s "
+        "message_keys=%s content_type=%s content_length=%d reasoning_length=%d",
+        note, status, code, provider_status, error_type, finish_reason,
+        message_keys, content_type, content_length, reasoning_length,
+    )
+
+
+def _local_fallback(turn_number):
+    index = (max(1, turn_number) - 1) % len(COACH_HINTS_FALLBACK)
+    return COACH_HINTS_FALLBACK[index]
 
 
 @bp.route("/sessions/<session_id>/coach-whisper", methods=["POST"])
@@ -130,13 +226,14 @@ def coach_whisper(session_id):
         turn_number = len(attempt.get("user_turns") or []) or 1
 
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": _model(),
         "messages": [
             {"role": "system", "content": COACH_SYSTEM_PROMPT},
             {"role": "user", "content": utterance},
         ],
-        "max_tokens": 160,
-        "temperature": 0.4,
+        "max_tokens": COACH_MAX_TOKENS,
+        "temperature": COACH_TEMPERATURE,
+        "reasoning_effort": COACH_REASONING_EFFORT,
     }
     headers = {
         "Authorization": "Bearer " + key,
@@ -147,9 +244,16 @@ def coach_whisper(session_id):
         base + CHAT_COMPLETIONS_PATH, headers,
         json.dumps(payload).encode("utf-8"),
     )
-    suggestion = _suggestion_from(data)
-    if status not in (200, 201) or not suggestion:
+    if status not in (200, 201):
+        _log_metadata(status, data, "coach_upstream_unavailable")
         return jsonify({"status": "unavailable", "error": "coach_unavailable"}), 502
+
+    suggestion = _suggestion_from(data)
+    if not suggestion or _finish_reason(data) == "length":
+        # HTTP success with no usable final answer (reasoning-only, empty, or
+        # truncated). Keep text practice alive with the deterministic fallback.
+        _log_metadata(status, data, "coach_final_answer_missing")
+        suggestion = _local_fallback(turn_number)
 
     accepted = body.get("accepted") is True
     context = _context(attempt, turn_number)
