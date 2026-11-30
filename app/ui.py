@@ -335,7 +335,7 @@ p{margin:.4rem 0}
   </div>
   <div class="demo-grid">
     <div class="demo-person">
-      <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>
+      <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="autoplay; microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>
       <div class="demo-person-label"><span class="speaker-mark alex-mark">A</span><div><strong>Alex</strong><small>Candidate</small></div></div>
     </div>
     <div class="transcript-panel">
@@ -343,7 +343,7 @@ p{margin:.4rem 0}
       <div class="demo-messages" id="demo-transcript"></div>
     </div>
     <div class="demo-person">
-      <iframe id="dana-avatar-frame" data-testid="dana-avatar-frame" src="/avatar-frame?agent=dana" allow="microphone; camera" title="Dana live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"></iframe>
+      <iframe id="dana-avatar-frame" data-testid="dana-avatar-frame" src="/avatar-frame?agent=dana" allow="autoplay; microphone; camera" title="Dana live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"></iframe>
       <div class="demo-person-label"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Hiring manager</small></div></div>
     </div>
   </div>

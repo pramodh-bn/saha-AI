@@ -37,4 +37,8 @@ Stage 13 shipped 2026-11-29. Enter key now submits in the practice chat.
 - PR #135: Stage 14 contract tests MERGED (LITE-S14-MUTE-DEMO-01, sah-stage4a-verifier). 4/6 Stage 14 mute assertions deliberately red; 2 Stage 14 passes are intentional safeguards. Stage 5 full + Stage 7/8/11/12 guards pass; Stage 6 guard skipped; Stage 13 guard conditional (now active). dev-v3 HEAD: bc205f8.
 - PR #136: Stage 14 build SHIPPED (LITE-S14-BUILD-01). muteMic() added in AVATAR_FRAME_PAGE at two sites: after SDK.init() resolves + re-asserted in onAvatarReady. Practice-screen avatarInstance untouched. 12 passed, 1 skipped. dev-v3 HEAD: 6b66ac5.
 Stage 14 shipped 2026-11-29. Demo avatar iframes now speak-only — mic muted after SDK init, cannot hear user.
-Next: Stage 6 rebaseline (LITE-S6-REBASELINE-01). Run start.ps1 from PowerShell to load credentials.
+Stages 13–15 shipped 2026-11-29/30. See individual entries above.
+P0 patches shipped 2026-11-30:
+- PR #140: Staggered Napster iframe init (dana delays 4 s) + beforeunload disconnect on demo iframes and practice avatar. Prevents concurrent getToken() vendor_rate_limited / cooldown errors and ghost-session already_connected errors on reload. dev-v3 HEAD: merged.
+- PR #141 (pending): Add autoplay permission to demo iframes (LITE-S16b-AUTOPLAY-01). Browser autoplay policy blocks SDK's separate <audio autoplay> element in iframes lacking allow="autoplay". muted <video> (live face) autoplays fine; unmuted audio rejected → silence. Fix: add autoplay to both demo iframes. muteMic() calls preserved (input-only, confirmed by Napster Specialist from SDK source).
+Pending (housekeeping, not user-visible): LITE-S6-REBASELINE-01 — Stage 6 contract tests reference old DEMO_SCRIPT text removed by Stage 11/12.
