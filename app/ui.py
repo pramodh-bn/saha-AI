@@ -1431,6 +1431,15 @@ $("end-and-delete").addEventListener("click", async () => {
   } catch (e) { setStatus("Cleanup error: " + e.message); }
   finally { setThinking(false); btn.disabled = false; }
 });
+
+window.addEventListener("beforeunload", function () {
+  if (avatarInstance && typeof avatarInstance.disconnect === "function") {
+    try {
+      console.log("[Napster] disconnecting practice avatar on unload");
+      avatarInstance.disconnect();
+    } catch (e) {}
+  }
+});
 </script>
 
 <!-- Hidden actions bar (kept for test compat — always in DOM, hidden by default) -->
@@ -1469,6 +1478,9 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   var sessionId = null;
   var connecting = false;
   var pendingSpeech = [];
+  // Stagger demo iframe SDK init: alex=0 ms, dana=4000 ms. Prevents concurrent
+  // getToken() calls that trigger Napster vendor_rate_limited / cooldown errors.
+  var STARTUP_DELAY_MS = AGENT === "dana" ? 4000 : 0;
   var personaPortraits = document.querySelectorAll(".persona-portrait");
   Array.prototype.forEach.call(personaPortraits, function (img) {
     if (img.getAttribute("data-persona") !== AGENT) { img.hidden = true; }
@@ -1580,7 +1592,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
     var msg = event.data || {};
     if (msg.type === "session" && typeof msg.sessionId === "string" && msg.sessionId) {
       sessionId = msg.sessionId;
-      connect();
+      setTimeout(function () { connect(); }, STARTUP_DELAY_MS);
     } else if (msg.type === "speak" && typeof msg.text === "string") {
       speak(msg.text);
     }
@@ -1589,6 +1601,15 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   if (!AGENT_ID) {
     showFallback("Stand-in avatar: no Napster agent id configured.");
   }
+
+  window.addEventListener("beforeunload", function () {
+    if (avatar && typeof avatar.disconnect === "function") {
+      try {
+        console.log("[Napster] disconnecting " + AGENT + " avatar on unload");
+        avatar.disconnect();
+      } catch (e) {}
+    }
+  });
 
   function announceFrame() {
     if (window.parent && window.parent !== window) {
