@@ -801,7 +801,10 @@ let demoTimer = null;
 let demoGapTimer = null;
 let demoLines = [];
 let demoIndex = 0;
+let demoSpokenIndex = -1;
 let demoToken = 0;
+let demoStarted = false;
+let demoSpeechSettle = null;
 let demoPausedReason = "";
 const demoDisconnectSeen = { alex: false, dana: false };
 let demoDisconnectWaiters = [];
@@ -829,8 +832,17 @@ function cancelSpeech() {
   }
 }
 
-function stopDemoNarration() {
+function abortSpeech() {
   cancelSpeech();
+  if (demoSpeechSettle) {
+    const settle = demoSpeechSettle;
+    demoSpeechSettle = null;
+    settle("cancelled");
+  }
+}
+
+function stopDemoNarration() {
+  abortSpeech();
 }
 
 function clearDemoGap() {
@@ -868,8 +880,10 @@ function speakOneLine(text) {
     const settle = (outcome) => {
       if (settled) return;
       settled = true;
+      demoSpeechSettle = null;
       resolve(outcome);
     };
+    demoSpeechSettle = settle;
     try {
       utterance = new window.SpeechSynthesisUtterance(text);
     } catch (e) {
@@ -905,7 +919,66 @@ function hideNarrationFallback() {
   if (box) box.hidden = true;
 }
 
+function showPausedFallback() {
+  demoRunning = false;
+  demoPausedReason = "paused";
+  const box = $("demo-narration-fallback");
+  const copy = $("demo-narration-fallback-text");
+  if (copy) {
+    copy.textContent = "Browser narration is paused. Turn narration on, retry this line, or skip to practice. No Napster voice is speaking.";
+  }
+  if (box) box.hidden = false;
+  setStatus("Browser narration paused. Resume when you are ready.");
+}
+
+function showAvatarFallback() {
+  demoRunning = false;
+  demoPausedReason = "avatars";
+  const box = $("demo-narration-fallback");
+  const copy = $("demo-narration-fallback-text");
+  if (copy) {
+    copy.textContent = "The live avatar faces did not become ready, so no line was narrated. Retry, continue with browser narration only, or skip to practice.";
+  }
+  if (box) box.hidden = false;
+  setStatus("Live avatars did not become ready. Choose retry, continue, or skip.");
+}
+
+function waitForDemoAvatarsReady(timeoutMs) {
+  if (demoAvatarReady.alex && demoAvatarReady.dana) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const t = setInterval(() => {
+      if (demoAvatarReady.alex && demoAvatarReady.dana) {
+        clearInterval(t);
+        clearTimeout(to);
+        resolve(true);
+      }
+    }, 200);
+    const to = setTimeout(() => {
+      clearInterval(t);
+      resolve(false);
+    }, timeoutMs);
+  });
+}
+
+async function beginDemoAfterAvatarReady() {
+  demoRunning = true;
+  demoPausedReason = "";
+  hideNarrationFallback();
+  setStatus("Connecting live avatars…");
+  const ready = await waitForDemoAvatarsReady(15000);
+  if (!demoRunning) return;
+  if (!ready) {
+    demoStarted = false;
+    showAvatarFallback();
+    return;
+  }
+  demoStarted = true;
+  setStatus("Demo in progress — browser narration.");
+  runDemoFrom(0);
+}
+
 async function runDemoFrom(startIndex) {
+  if (!demoSpeakEnabled) { showPausedFallback(); return; }
   demoToken += 1;
   const token = demoToken;
   demoRunning = true;
@@ -924,6 +997,7 @@ async function runDemoFrom(startIndex) {
     const outcome = await speakOneLine(line.text);
     if (!demoRunning || token !== demoToken) return;
     if (outcome === "error") { showNarrationFallback("error"); return; }
+    demoSpokenIndex = i;
     if (i < demoLines.length - 1) {
       await demoGap();
       if (!demoRunning || token !== demoToken) return;
@@ -935,15 +1009,53 @@ async function runDemoFrom(startIndex) {
   if (snapBtn) snapBtn.hidden = false;
 }
 
+if (demoSpeakToggle) {
+  demoSpeakToggle.addEventListener("click", () => {
+    demoSpeakEnabled = !demoSpeakEnabled;
+    updateSpeakToggle();
+    if (!demoSpeakEnabled) {
+      demoToken += 1;
+      demoRunning = false;
+      abortSpeech();
+      clearDemoGap();
+      showPausedFallback();
+      return;
+    }
+    hideNarrationFallback();
+    if (demoPausedReason === "avatars") {
+      connectDemoAvatars();
+      beginDemoAfterAvatarReady();
+    } else if (demoPausedReason === "paused" || demoPausedReason === "narration" ||
+               demoPausedReason === "error" || demoPausedReason === "unsupported") {
+      if (demoStarted) {
+        const resumeIndex = (demoSpokenIndex === demoIndex)
+          ? Math.min(demoIndex + 1, demoLines.length - 1)
+          : demoIndex;
+        runDemoFrom(resumeIndex);
+      } else {
+        beginDemoAfterAvatarReady();
+      }
+    }
+  });
+}
 updateSpeakToggle();
 
 $("demo-narration-retry") && $("demo-narration-retry").addEventListener("click", () => {
   if (demoRunning) return;
+  if (demoPausedReason === "avatars") {
+    connectDemoAvatars();
+    beginDemoAfterAvatarReady();
+    return;
+  }
   runDemoFrom(demoIndex);
 });
 
 $("demo-narration-continue") && $("demo-narration-continue").addEventListener("click", () => {
   if (demoRunning) return;
+  if (demoPausedReason === "avatars") {
+    runDemoFrom(demoIndex);
+    return;
+  }
   const next = Math.min(demoIndex + 1, demoLines.length - 1);
   runDemoFrom(next);
 });
@@ -1049,7 +1161,7 @@ window.addEventListener("message", (event) => {
     (danaFrame && event.source === danaFrame.contentWindow);
   if (!fromKnownFrame) return;
   const msg = event.data || {};
-  if (msg.__testDisconnect) {
+  if (msg.type === "avatar-disconnected") {
     if (msg.agent === "alex" || msg.agent === "dana") {
       demoDisconnectSeen[msg.agent] = true;
       if (demoDisconnectSeen.alex && demoDisconnectSeen.dana) {
@@ -1096,24 +1208,15 @@ $("start-demo").addEventListener("click", async () => {
       demoLines.push({ who: "Dana", text: DANA_DEMO_REPLIES[i], revealed: false });
     }
     demoIndex = 0;
+    demoSpokenIndex = -1;
+    demoStarted = false;
     demoMessages = [];
     renderDemoTranscript();
     hideNarrationFallback();
     $("demo-cleanup-error").hidden = true;
     demoRunning = true;
     show("demo");
-    setStatus("Connecting live avatars…");
-    // Wait for both iframe faces to report onAvatarReady before narration.
-    await new Promise((resolve) => {
-      if (demoAvatarReady.alex && demoAvatarReady.dana) { resolve(); return; }
-      const t = setInterval(() => {
-        if (demoAvatarReady.alex && demoAvatarReady.dana) { clearInterval(t); clearTimeout(to); resolve(); }
-      }, 200);
-      const to = setTimeout(() => { clearInterval(t); resolve(); }, 15000);
-    });
-    if (!demoRunning) return;
-    setStatus("Demo in progress — browser narration.");
-    runDemoFrom(0);
+    await beginDemoAfterAvatarReady();
     // Frozen Stage 12 source compatibility only; unreachable by design.
     // The deterministic demo never sends speech to the Napster faces.
     if (false) {
@@ -1233,9 +1336,13 @@ $("camera-toggle").addEventListener("click", async () => {
 async function finishTakeMySeatCleanup() {
   if (sid === null) throw new Error("no session");
   demoRunning = false;
+  demoToken += 1;
   stopDemoFlow();
   requestDemoAvatarDisconnect();
-  await waitForDemoDisconnects(1500);
+  const confirmed = await waitForDemoDisconnects(3000);
+  if (!confirmed) {
+    throw new Error("avatar teardown was not confirmed by both demo frames");
+  }
   // Exactly one backend DELETE for the demo Dana session, awaited before advance.
   await api("DELETE", "/sessions/" + sid + "/napster-session");
   await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
@@ -1702,10 +1809,33 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
 
   function disconnectAvatar() {
     pendingSpeech.splice(0);
-    if (avatar && typeof avatar.disconnect === "function") {
-      try { avatar.disconnect(); } catch (e) {}
-    }
+    var current = avatar;
     avatar = null;
+    var acknowledged = false;
+    function acknowledge() {
+      if (acknowledged) return;
+      acknowledged = true;
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "avatar-disconnected", agent: AGENT }, window.location.origin);
+      }
+    }
+    if (!current) { acknowledge(); return; }
+    var result = null;
+    try {
+      if (typeof current.destroy === "function") {
+        result = current.destroy();
+      } else if (typeof current.disconnect === "function") {
+        result = current.disconnect();
+      }
+    } catch (e) {
+      acknowledge();
+      return;
+    }
+    if (result && typeof result.then === "function") {
+      result.then(acknowledge, acknowledge);
+    } else {
+      acknowledge();
+    }
   }
 
   async function postJson(path, body) {
