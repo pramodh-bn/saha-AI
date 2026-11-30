@@ -15,8 +15,11 @@ never returned to the browser and never logged.
 import copy
 import http.client
 import json
+import logging
 import os
 import urllib.parse
+
+logger = logging.getLogger(__name__)
 
 from flask import Blueprint, jsonify, request
 
@@ -62,7 +65,8 @@ def _send(url, headers, body):
         resp = conn.getresponse()
         raw = resp.read()
         status = resp.status
-    except (OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException) as exc:
+        logger.warning("[coach] connection error posting to %s://%s%s: %s", parts.scheme, parts.hostname, path, exc)
         return 0, None
     finally:
         conn.close()
@@ -70,6 +74,14 @@ def _send(url, headers, body):
         data = json.loads(raw.decode("utf-8")) if raw else None
     except ValueError:
         data = None
+    if status not in (200, 201):
+        # Log status and safe fields from the response body (never the Authorization header)
+        err_info = {}
+        if isinstance(data, dict):
+            for k in ("error", "message", "code", "status", "type"):
+                if k in data:
+                    err_info[k] = data[k]
+        logger.warning("[coach] upstream %s://%s returned HTTP %d — %s", parts.scheme, parts.hostname, status, err_info or "(no json body)")
     return status, data
 
 
@@ -149,6 +161,8 @@ def coach_whisper(session_id):
     )
     suggestion = _suggestion_from(data)
     if status not in (200, 201) or not suggestion:
+        if status in (200, 201) and not suggestion:
+            logger.warning("[coach] HTTP 200 but no suggestion extracted; response keys: %s", list(data.keys()) if isinstance(data, dict) else type(data).__name__)
         return jsonify({"status": "unavailable", "error": "coach_unavailable"}), 502
 
     accepted = body.get("accepted") is True
