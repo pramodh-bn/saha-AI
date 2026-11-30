@@ -180,14 +180,13 @@ def test_length_exhaustion_with_partial_content_returns_local_fallback(monkeypat
 
 def test_diagnostics_log_metadata_only(monkeypatch, caplog):
     monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
-    _capture_send(
-        monkeypatch,
-        _completion(
-            content=[],
-            finish_reason="length",
-            reasoning="SECRET_REASONING_TEXT",
-        ),
+    response_data = _completion(
+        content=[],
+        finish_reason="length",
+        reasoning="SECRET_REASONING_TEXT",
     )
+    response_data[1]["choices"][0]["message"]["provider_private_key_name"] = "SECRET_KEY_NAME"
+    _capture_send(monkeypatch, response_data)
     session_id = _new_session()
 
     with caplog.at_level(logging.INFO, logger="sahai.coach"):
@@ -197,9 +196,11 @@ def test_diagnostics_log_metadata_only(monkeypatch, caplog):
     logged = caplog.text
     assert "finish_reason=length" in logged
     assert "content_type=list" in logged
+    assert "message_keys=role,content,reasoning_content" in logged
     assert "SECRET_UTTERANCE_TEXT" not in logged
     assert "SECRET_REASONING_TEXT" not in logged
     assert "SECRET_ANSWER_TEXT" not in logged
+    assert "SECRET_KEY_NAME" not in logged
     assert "unit-test-key" not in logged
 
 
@@ -263,3 +264,112 @@ def test_debrief_still_falls_back_offline(monkeypatch):
     assert response.status_code == 200
     assert sorted(body) == ["improvements", "scripts", "strengths", "summary"]
     assert body["scripts"]
+
+
+# ---------------------------------------------------------------------------
+# Counterpart (Dana) Fireworks path on the same model contract
+# ---------------------------------------------------------------------------
+
+def _capture_rehearsal_send(monkeypatch, response):
+    captured = {}
+
+    def fake_send(url, headers, body):
+        captured["payload"] = json.loads(body)
+        return response
+
+    monkeypatch.setattr(rehearsal, "_send", fake_send)
+    return captured
+
+
+def _practice_reply(session_id, utterance="What is the budget?"):
+    return CLIENT.post(
+        "/api/rehearsal/sessions/%s/practice" % session_id,
+        json={"utterance": utterance},
+    )
+
+
+def test_counterpart_default_payload_and_low_reasoning(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
+    monkeypatch.delenv("FIREWORKS_MODEL", raising=False)
+    captured = _capture_rehearsal_send(
+        monkeypatch, _completion("Dana's live reply.")
+    )
+    session_id = _practice_session()
+
+    response = _practice_reply(session_id)
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["counterpart_reply"] == "Dana's live reply."
+    assert body["ai_reply"] is True
+    payload = captured["payload"]
+    assert payload["model"] == DEFAULT_MODEL
+    assert payload["reasoning_effort"] == "low"
+    assert payload["max_tokens"] == 512
+
+
+def test_counterpart_model_env_override(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
+    monkeypatch.setenv("FIREWORKS_MODEL", "accounts/fireworks/models/counterpart-override")
+    captured = _capture_rehearsal_send(monkeypatch, _completion("Override reply."))
+    session_id = _practice_session()
+
+    response = _practice_reply(session_id)
+
+    assert response.status_code == 200
+    assert captured["payload"]["model"] == "accounts/fireworks/models/counterpart-override"
+
+
+def test_counterpart_structured_final_content_is_used(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
+    content = [
+        {"type": "reasoning", "text": "SECRET_COUNTERPART_REASONING"},
+        {"type": "text", "text": "Structured Dana reply."},
+    ]
+    _capture_rehearsal_send(monkeypatch, _completion(content))
+    session_id = _practice_session()
+
+    response = _practice_reply(session_id)
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["counterpart_reply"] == "Structured Dana reply."
+    assert body["ai_reply"] is True
+    assert "SECRET_COUNTERPART_REASONING" not in body["counterpart_reply"]
+
+
+def test_counterpart_reasoning_only_falls_back_without_live(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
+    _capture_rehearsal_send(
+        monkeypatch,
+        _completion(content=[], finish_reason="length", reasoning="SECRET_DANA_THINKING"),
+    )
+    session_id = _practice_session()
+
+    response = _practice_reply(session_id)
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["ai_reply"] is False
+    assert body["counterpart_reply"] == (
+        "Honestly, budget is my hard constraint, and I'm flexible on sign-on "
+        "if the number works for both of us."
+    )
+    assert "SECRET_DANA_THINKING" not in body["counterpart_reply"]
+
+
+def test_counterpart_length_exhaustion_falls_back_without_live(monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "unit-test-key")
+    _capture_rehearsal_send(
+        monkeypatch,
+        _completion("cut off mid-sentence", finish_reason="length"),
+    )
+    session_id = _practice_session()
+
+    response = _practice_reply(session_id, utterance="Tell me about the salary.")
+    body = response.get_json()
+
+    assert response.status_code == 200
+    assert body["ai_reply"] is False
+    assert body["counterpart_reply"] == "Thanks. What would you need to see to move this forward?"
+

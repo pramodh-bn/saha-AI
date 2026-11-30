@@ -146,6 +146,16 @@ def _dana_reply_from(data):
     return content.strip() if isinstance(content, str) else ""
 
 
+def _finish_reason(data):
+    if not isinstance(data, dict):
+        return ""
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+    reason = choices[0].get("finish_reason")
+    return reason if isinstance(reason, str) else ""
+
+
 def _final_text_from(data):
     """Return final-answer text from string or structured text blocks only."""
     if not isinstance(data, dict):
@@ -223,8 +233,9 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
     payload = {
         "model": _model(),
         "messages": messages,
-        "max_tokens": 120,
-        "temperature": 0.6,
+        "max_tokens": 512,
+        "temperature": 0.4,
+        "reasoning_effort": "low",
     }
     headers = {
         "Authorization": "Bearer " + key,
@@ -235,8 +246,8 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
         base + CHAT_COMPLETIONS_PATH, headers,
         json.dumps(payload).encode("utf-8"),
     )
-    reply = _dana_reply_from(data)
-    if status not in (200, 201) or not reply:
+    reply = _final_text_from(data)
+    if status not in (200, 201) or not reply or _finish_reason(data) == "length":
         return _counterpart_reply(attempt, probe, was_revealed), False
     return reply, True
 

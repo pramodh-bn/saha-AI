@@ -176,8 +176,10 @@ def _log_metadata(status, data, note):
         content_length = 0
     reasoning = message.get("reasoning_content") if message else None
     reasoning_length = len(reasoning) if isinstance(reasoning, str) else 0
-    message_keys = ",".join(sorted(message.keys())) if message else ""
-    finish_reason = choice.get("finish_reason") if choice else ""
+    # Only known message field names, never arbitrary provider-controlled keys.
+    allowed_keys = ("role", "content", "reasoning_content", "tool_calls")
+    message_keys = ",".join(key for key in allowed_keys if message and key in message)
+    finish_reason = _scalar(choice.get("finish_reason")) if choice else ""
     code = _scalar(data.get("code")) if isinstance(data, dict) else ""
     provider_status = _scalar(data.get("status")) if isinstance(data, dict) else ""
     error_type = _scalar(data.get("type")) if isinstance(data, dict) else ""
