@@ -686,12 +686,12 @@ async function loadSdk() {
   return window[SDK_GLOBAL];
 }
 
-function fallbackLabel(reason) {
-  return "Stand-in avatar (offline fallback): " + reason + ". No live avatar is connected.";
+function fallbackLabel() {
+  return "Stand-in avatar (offline fallback). No live avatar is connected.";
 }
 
 async function getAvatarToken() {
-  const conn = await api("POST", "/sessions/" + sid + "/napster-session", { channel_type: "webrtc", avatar: "dana" });
+  const conn = await api("POST", "/sessions/" + sid + "/napster-session", { channel_type: "webrtc", avatar: "dana", purpose: "practice" });
   avatarConnectionId = conn.connection_id;
   return conn.token;
 }
@@ -732,12 +732,12 @@ $("napster-connect").addEventListener("click", async () => {
       },
       onError: (err) => {
         setAvatarStatus("offline fallback", "unavailable", false);
-        setAvatarLabel(fallbackLabel(String(err && err.message ? err.message : err)));
+        setAvatarLabel(fallbackLabel());
       },
     });
   } catch (e) {
     setAvatarStatus("offline fallback", "unavailable", false);
-    setAvatarLabel(fallbackLabel(e.message));
+    setAvatarLabel(fallbackLabel());
   }
 });
 
@@ -1336,7 +1336,7 @@ function handleDemoTalkState(msg) {
     demoTalkEndTimer = setTimeout(() => {
       demoTalkEndTimer = null;
       if (demoTalkActive === active) settleTalk("missing_end");
-    }, 5000);
+    }, 10000);
   } else if (state === "ended") {
     if (!active.started) {
       settleTalk("missing_start");
@@ -2015,7 +2015,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
   }
 
   function handleSdkError(err) {
-    showFallback("Stand-in avatar: " + String(err && err.message ? err.message : err));
+    showFallback("Live avatar unavailable. Stand-in avatar only.");
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: "talk_error", agent: AGENT }, window.location.origin);
     }
@@ -2116,7 +2116,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       avatar = await SDK.init(getAvatarToken, initOptions);
       if (typeof avatar.muteMic === "function") avatar.muteMic(); // speak-only
     } catch (e) {
-      showFallback("Stand-in avatar: " + String(e && e.message ? e.message : e));
+      showFallback("Live avatar unavailable. Stand-in avatar only.");
     } finally {
       connecting = false;
     }
