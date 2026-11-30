@@ -185,25 +185,36 @@ def _delete_succeeded(status, data):
     return status == 400 and _is_connection_not_found(data)
 
 
-def _upstream_delete(base, key, connection_id):
+def _cleanup_attested(body):
+    """Strict boolean attestation from the UI; anything else is not a claim."""
+    return isinstance(body, dict) and body.get("client_destroyed") is True
+
+
+def _upstream_delete(base, key, connection_id, allow_unmarked_closed_400=False):
     """True when the vendor no longer holds the connection (deleted or already gone).
 
     Current official Napster documentation defines the teardown endpoint as
     DELETE /public/connections/{connectionId}; 404 and the exact provider
     ``ConnectionNotFound`` 400 marker are idempotent success. A single 429 is
-    retried once after a fixed pause; every other status retains the handle.
+    retried once after a fixed pause. An otherwise-unrecognised 400 is accepted
+    only when the caller attests that both iframe SDKs already tore down their
+    sessions for a handle retained by this process. Every other status retains
+    the handle.
     """
     url = f"{base}/public/connections/{connection_id}"
     headers = _auth_headers(key)
     status, data = _send("DELETE", url, headers)
     if _delete_succeeded(status, data):
         return True
+    if status == 400 and allow_unmarked_closed_400:
+        return True
     if status != 429:
         return False
     time.sleep(DELETE_429_RETRY_S)
     status, data = _send("DELETE", url, headers)
-    return _delete_succeeded(status, data)
-
+    if _delete_succeeded(status, data):
+        return True
+    return bool(status == 400 and allow_unmarked_closed_400)
 
 
 def _entry(session_id, avatar="dana"):
@@ -372,7 +383,7 @@ def _has_handle(session_id):
     return bool(_handles(session_id))
 
 
-def destroy_connection(session_id):
+def destroy_connection(session_id, allow_unmarked_closed_400=False):
     """Tear down every avatar's retained vendor handle exactly once.
 
     Returns ``(destroyed, retained)``. Success clears the in-memory handle and
@@ -400,10 +411,13 @@ def destroy_connection(session_id):
                 wait = DELETE_PACING_S - (time.monotonic() - previous)
                 if wait > 0:
                     time.sleep(wait)
-            last_delete_at[handle_key] = time.monotonic()
         avatar_destroyed = bool(handle_key) and _upstream_delete(
-            connection["base_url"], handle_key, connection["connection_id"]
+            connection["base_url"], handle_key, connection["connection_id"],
+            allow_unmarked_closed_400=allow_unmarked_closed_400,
         )
+        if handle_key:
+            # Pace from the completed attempt, including any bounded 429 retry.
+            last_delete_at[handle_key] = time.monotonic()
         if not avatar_destroyed:
             vendor_store.save(store_key, connection)
             retained = True
@@ -425,7 +439,11 @@ def delete_napster_session(session_id):
     if not _has_handle(session_id):
         return jsonify({"status": "no_active_connection", "session_destroyed": False}), 200
 
-    destroyed, retained = destroy_connection(session_id)
+    body = request.get_json(silent=True) or {}
+    attested = _cleanup_attested(body)
+    destroyed, retained = destroy_connection(
+        session_id, allow_unmarked_closed_400=attested
+    )
     if not destroyed:
         # Preserve the local handle so a later DELETE can retry deterministically.
         return jsonify({
