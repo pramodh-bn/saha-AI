@@ -889,6 +889,7 @@ function issueTalk(index) {
       type: "talk",
       talkId: talkId,
       text: line.text,
+      split: false,
     });
     demoTalkStartTimer = setTimeout(() => {
       demoTalkStartTimer = null;
@@ -2576,7 +2577,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       try {
         avatar.sendCommand({
           type: "talk",
-          data: { talkId: msg.talkId, text: msg.text },
+          data: { talkId: msg.talkId, text: msg.text, split: false },
         });
       } catch (e) { /* talk failure is surfaced by the parent timeout/onError */ }
     } else if (msg.type === "cancel") {
