@@ -79,7 +79,7 @@ def _send(url, headers, body):
         # Log status and safe fields from the response body (never the Authorization header)
         err_info = {}
         if isinstance(data, dict):
-            for k in ("error", "message", "code", "status", "type"):
+            for k in ("error", "code", "status", "type"):
                 if k in data:
                     err_info[k] = data[k]
         logger.warning("[coach] upstream %s://%s returned HTTP %d — %s", parts.scheme, parts.hostname, status, err_info or "(no json body)")
@@ -108,9 +108,20 @@ def _suggestion_from(data):
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
         return ""
-    message = choices[0].get("message") if isinstance(choices[0], dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    return content.strip() if isinstance(content, str) else ""
+    choice = choices[0] if isinstance(choices[0], dict) else {}
+    # Chat-completions format (message.content)
+    message = choice.get("message")
+    if isinstance(message, dict):
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+    # Text-completions format (text)
+    text = choice.get("text")
+    if isinstance(text, str) and text.strip():
+        return text.strip()
+    if choice:
+        logger.warning("[coach] unexpected choices[0] keys: %s", list(choice.keys()))
+    return ""
 
 
 @bp.route("/sessions/<session_id>/coach-whisper", methods=["POST"])

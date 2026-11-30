@@ -965,22 +965,25 @@ $("start-demo").addEventListener("click", async () => {
     });
     if (!demoRunning) return;
     setStatus("Demo in progress…");
+    // Each turn: Alex speaks first, then Dana responds after a gap so they don't overlap.
+    // 6 s intra-turn gap (Alex → Dana); 6 s inter-turn gap (Dana → next Alex).
     for (let i = 0; i < DEMO_TURNS.length; i++) {
       if (!demoRunning) break;
       const alexText = DEMO_TURNS[i];
       demoMessages.push({ who: "Alex", text: alexText });
       renderDemoTranscript();
       postToAvatarFrame("alex-avatar-frame", { type: "speak", text: alexText });
-      avatarSendCommand(alexText);
+      // Wait for Alex to finish speaking before Dana responds
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      if (!demoRunning) break;
       const danaReply = DANA_DEMO_REPLIES[i] || "";
       if (danaReply) {
         demoMessages.push({ who: "Dana", text: danaReply });
         renderDemoTranscript();
         postToAvatarFrame("dana-avatar-frame", { type: "speak", text: danaReply });
-        avatarSendCommand(danaReply);
       }
       if (i < DEMO_TURNS.length - 1 && demoRunning) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await new Promise((resolve) => setTimeout(resolve, 6000));
       }
     }
     demoRunning = false;
@@ -1098,9 +1101,16 @@ $("camera-toggle").addEventListener("click", async () => {
 
 $("take-my-seat").addEventListener("click", async () => {
   stopDemoFlow();
-  // Disconnect demo Dana iframe so its Napster session slot is freed before practice Dana connects
+  // Send SDK disconnect to both demo iframes
   postToAvatarFrame("dana-avatar-frame", { type: "disconnect" });
-  await new Promise(resolve => setTimeout(resolve, 1500));
+  postToAvatarFrame("alex-avatar-frame", { type: "disconnect" });
+  // Clear server-side Napster handle; must succeed before practice Dana can connect
+  try {
+    await api("DELETE", "/sessions/" + sid + "/napster-session");
+  } catch (e) {
+    setStatus("Could not release avatar connection. Please try again.");
+    return;
+  }
   try {
     await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
     await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
