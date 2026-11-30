@@ -1336,7 +1336,7 @@ function handleDemoTalkState(msg) {
     demoTalkEndTimer = setTimeout(() => {
       demoTalkEndTimer = null;
       if (demoTalkActive === active) settleTalk("missing_end");
-    }, 10000);
+    }, 11500);
   } else if (state === "ended") {
     if (!active.started) {
       settleTalk("missing_start");

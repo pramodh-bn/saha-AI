@@ -155,19 +155,41 @@ def _upstream_create(base, key, agent, external_id):
     return _send("POST", f"{base}/public/agents/{agent}/connections", headers, body)
 
 
+def _is_connection_not_found(data):
+    """True only for the bounded provider marker ``ConnectionNotFound``.
+
+    The live teardown endpoint may answer HTTP 400 with a structured error after
+    the SDK has already released the connection. Accept only the exact scalar
+    code/type at the top level or one level under a known error envelope; never
+    substring-match arbitrary provider text.
+    """
+    if not isinstance(data, dict):
+        return False
+    values = [data.get("code"), data.get("type"), data.get("error")]
+    for name in ("error", "detail", "details", "data"):
+        nested = data.get(name)
+        if isinstance(nested, dict):
+            values.extend([nested.get("code"), nested.get("type")])
+    return any(isinstance(value, str) and value == "ConnectionNotFound"
+               for value in values)
+
+
 def _upstream_delete(base, key, connection_id):
     """True when the vendor no longer holds the connection (deleted or already gone).
 
     Current official Napster documentation defines the teardown endpoint as
-    DELETE /public/connections/{connectionId}; 404 is treated as idempotent
-    success because the connection is already gone.
+    DELETE /public/connections/{connectionId}; 404 and the exact provider
+    ``ConnectionNotFound`` 400 marker are treated as idempotent success because
+    the connection is already gone. Any other status retains the handle.
     """
-    status, _ = _send(
+    status, data = _send(
         "DELETE",
         f"{base}/public/connections/{connection_id}",
         _auth_headers(key),
     )
-    return status in (200, 202, 204, 404)
+    if status in (200, 202, 204, 404):
+        return True
+    return status == 400 and _is_connection_not_found(data)
 
 
 def _entry(session_id, avatar="dana"):
