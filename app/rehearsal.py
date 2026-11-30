@@ -32,6 +32,7 @@ SIGN_ON_TRIGGERS = ("sign-on", "sign on", "signing bonus", "flexible on sign-on"
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
+DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct"
 UPSTREAM_TIMEOUT_S = 15
 DANA_SYSTEM_PROMPT = (
     "You are Dana, a hiring manager interviewing a job candidate during a salary "
@@ -188,8 +189,9 @@ def _ai_counterpart_reply(attempt, probe, was_revealed):
     if not _base_is_acceptable(base):
         return _counterpart_reply(attempt, probe, was_revealed), False
     messages = _build_messages(attempt, probe, was_revealed)
+    model = _env("FIREWORKS_MODEL") or DEFAULT_MODEL
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": model,
         "messages": messages,
         "max_tokens": 120,
         "temperature": 0.6,
@@ -217,8 +219,9 @@ def _fireworks_text(system_prompt, user_content, max_tokens=160, temperature=0.5
     base = _base_url()
     if not _base_is_acceptable(base):
         return ""
+    model = _env("FIREWORKS_MODEL") or DEFAULT_MODEL
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},

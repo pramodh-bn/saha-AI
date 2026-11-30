@@ -329,7 +329,6 @@ p{margin:.4rem 0}
       <h1>See how Alex <span>handles it.</span></h1>
     </div>
     <div class="demo-header-actions">
-      <button data-testid="demo-speak-toggle" id="demo-speak-toggle" class="speak-toggle" type="button" aria-pressed="false">Speak off</button>
       <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
     </div>
   </div>

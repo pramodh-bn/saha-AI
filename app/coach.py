@@ -28,6 +28,7 @@ import state
 DEFAULT_BASE_URL = "https://api.fireworks.ai"
 CHAT_COMPLETIONS_PATH = "/inference/v1/chat/completions"
 UPSTREAM_TIMEOUT_S = 15
+DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct"
 COACH_SYSTEM_PROMPT = (
     "You are a discreet negotiation coach whispering to a job candidate during "
     "a live practice call. Suggest one concrete thing they can say or ask next. "
@@ -141,8 +142,9 @@ def coach_whisper(session_id):
             utterance = utterance.strip()
         turn_number = len(attempt.get("user_turns") or []) or 1
 
+    model = _env("FIREWORKS_MODEL") or DEFAULT_MODEL
     payload = {
-        "model": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "model": model,
         "messages": [
             {"role": "system", "content": COACH_SYSTEM_PROMPT},
             {"role": "user", "content": utterance},
