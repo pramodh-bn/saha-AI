@@ -1980,21 +1980,33 @@ async function handleLiveAssistantFinal(text, itemId) {
 async function flushLiveBufferedAssistant() {
   const buffered = livePracticeBufferedAssistant;
   if (!buffered) return;
+  const itemId = buffered.itemId;
+  if (livePracticeAssistantItems.has(itemId) ||
+      livePracticeAssistantProcessing.has(itemId)) return;
+  livePracticeAssistantProcessing.add(itemId);
   if (liveTurnUserPromise) {
     const persisted = await liveTurnUserPromise;
-    if (!persisted) return;
+    if (!persisted) {
+      livePracticeAssistantProcessing.delete(itemId);
+      return;
+    }
   }
-  if (!liveTurnUserPersisted) return;
+  if (!liveTurnUserPersisted) {
+    livePracticeAssistantProcessing.delete(itemId);
+    return;
+  }
   livePracticeBufferedAssistant = null;
   const recorded = await recordLiveItemOnce(
-    "assistant", buffered.text, buffered.itemId
+    "assistant", buffered.text, itemId
   );
   if (!recorded) {
+    livePracticeAssistantProcessing.delete(itemId);
     livePracticeBufferedAssistant = buffered;
     showLiveTranscriptUnavailable();
     return;
   }
-  livePracticeAssistantItems.add(buffered.itemId);
+  livePracticeAssistantItems.add(itemId);
+  livePracticeAssistantProcessing.delete(itemId);
   addLivePracticeRow("assistant", buffered.text);
   await fetchCoachHint(
     livePracticeRows.filter((row) => row.speaker === "user").length || 1
