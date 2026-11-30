@@ -1521,9 +1521,9 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
       avatar.sendCommand({
         type: "send_message",
         data: {
-          role: "system",
+          role: "user",
           text: text,
-          trigger_response: false,
+          trigger_response: true,
           delay: false,
         },
       });
