@@ -382,6 +382,12 @@ p{margin:.4rem 0}
     </div>
     <button class="finish-button" id="finish-practice">End practice &times;</button>
   </div>
+  <div id="practice-connect-panel" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px">
+    <button data-testid="practice-connect" id="practice-connect" class="primary-button" type="button">Connect Dana</button>
+    <span id="practice-connect-helper" style="color:#9baab8;font-size:10px">Connect Dana to talk to the live avatar.</span>
+    <span id="practice-connect-status" role="status" style="color:#82919f;font-size:10px">Dana is not connected</span>
+    <button id="practice-connect-retry" class="finish-button" type="button" hidden>Try again</button>
+  </div>
   <div class="practice-grid">
 
     <!-- Left: Dana's avatar -->
@@ -715,7 +721,51 @@ async function getAvatarToken() {
   return conn.token;
 }
 
-$("napster-connect").addEventListener("click", async () => {
+let practiceConnectInFlight = false;
+
+function setPracticeConnectStatus(text) {
+  const el = $("practice-connect-status");
+  if (el) el.textContent = text;
+}
+
+function practiceConnectConnecting() {
+  setPracticeConnectStatus("Connecting Dana…");
+  const cta = $("practice-connect");
+  if (cta) { cta.hidden = false; cta.disabled = true; }
+  const legacy = $("napster-connect");
+  if (legacy) legacy.disabled = true;
+  const retry = $("practice-connect-retry");
+  if (retry) retry.hidden = true;
+}
+
+function practiceConnectReady() {
+  practiceConnectInFlight = false;
+  setPracticeConnectStatus("Dana connected");
+  const cta = $("practice-connect");
+  if (cta) { cta.hidden = true; cta.disabled = true; }
+  const legacy = $("napster-connect");
+  if (legacy) { legacy.hidden = true; legacy.disabled = true; }
+  const retry = $("practice-connect-retry");
+  if (retry) retry.hidden = true;
+  $("practice-input").disabled = false;
+  $("send-utterance").disabled = false;
+}
+
+function practiceConnectFailed() {
+  practiceConnectInFlight = false;
+  setPracticeConnectStatus("Dana is not connected");
+  const cta = $("practice-connect");
+  if (cta) { cta.hidden = true; cta.disabled = false; }
+  const legacy = $("napster-connect");
+  if (legacy) { legacy.hidden = false; legacy.disabled = false; }
+  const retry = $("practice-connect-retry");
+  if (retry) retry.hidden = false;
+}
+
+async function startPracticeConnect() {
+  if (practiceConnectInFlight) return false;
+  practiceConnectInFlight = true;
+  practiceConnectConnecting();
   setAvatarStatus("connecting", "connecting", false);
   setAvatarLabel("Connecting live avatar...");
   try {
@@ -740,8 +790,10 @@ $("napster-connect").addEventListener("click", async () => {
           statusEl.setAttribute("data-sdk-status", "readyVideo");
           setAvatarStatus("connected", "readyVideo", true);
           setAvatarLabel("Live Napster avatar connected.");
+          practiceConnectReady();
         } else {
           setAvatarStatus("disconnected", "unavailable", false);
+          practiceConnectFailed();
         }
       },
       onSessionStatusChange: (status) => {
@@ -755,13 +807,22 @@ $("napster-connect").addEventListener("click", async () => {
       onError: (err) => {
         setAvatarStatus("offline fallback", "unavailable", false);
         setAvatarLabel(fallbackLabel());
+        window.__napsterAvatarReady = false;
+        practiceConnectFailed();
       },
     });
   } catch (e) {
     setAvatarStatus("offline fallback", "unavailable", false);
     setAvatarLabel(fallbackLabel());
+    window.__napsterAvatarReady = false;
+    practiceConnectFailed();
   }
-});
+  return true;
+}
+
+$("napster-connect").addEventListener("click", () => { startPracticeConnect(); });
+$("practice-connect") && $("practice-connect").addEventListener("click", () => { startPracticeConnect(); });
+$("practice-connect-retry") && $("practice-connect-retry").addEventListener("click", () => { startPracticeConnect(); });
 
 $("napster-disconnect").addEventListener("click", async () => {
   try {
@@ -788,6 +849,7 @@ $("napster-disconnect").addEventListener("click", async () => {
   window.__napsterSdkStatus = "unavailable";
   window.__napsterAvatarReady = false;
   setAvatarStatus("disconnected", "unavailable", false);
+  practiceConnectFailed();
 });
 
 // ---- Demo flow ----
