@@ -44,6 +44,7 @@ USER_AGENT = "sahai-lite/1.0"
 UPSTREAM_TIMEOUT_S = 10
 RETRY_DELAY_S = 0.5
 COOLDOWN_S = 10.0
+DELETE_PACING_S = 1.10
 ALLOWED_SIMULATED_ERRORS = ("post_allocation_failure",)
 AVATARS = ("dana", "alex")
 PURPOSES = ("demo", "practice")
@@ -160,16 +161,18 @@ def _is_connection_not_found(data):
 
     The live teardown endpoint may answer HTTP 400 with a structured error after
     the SDK has already released the connection. Accept only the exact scalar
-    code/type at the top level or one level under a known error envelope; never
-    substring-match arbitrary provider text.
+    code/type/message at the top level or one level under a known error envelope;
+    never substring-match arbitrary provider text.
     """
     if not isinstance(data, dict):
         return False
-    values = [data.get("code"), data.get("type"), data.get("error")]
+    values = [data.get("code"), data.get("type"), data.get("error"),
+              data.get("message")]
     for name in ("error", "detail", "details", "data"):
         nested = data.get(name)
         if isinstance(nested, dict):
-            values.extend([nested.get("code"), nested.get("type")])
+            values.extend([nested.get("code"), nested.get("type"),
+                           nested.get("message")])
     return any(isinstance(value, str) and value == "ConnectionNotFound"
                for value in values)
 
@@ -367,6 +370,7 @@ def destroy_connection(session_id):
     """
     destroyed = True
     retained = False
+    last_delete_at = {}
     for avatar in AVATARS:
         store_key = _store_key(session_id, avatar)
         connection = vendor_store.load(store_key)
@@ -379,6 +383,13 @@ def destroy_connection(session_id):
 
         purpose = connection.get("purpose") or "practice"
         handle_key = _key_for_purpose(purpose)
+        if handle_key:
+            previous = last_delete_at.get(handle_key)
+            if previous is not None:
+                wait = DELETE_PACING_S - (time.monotonic() - previous)
+                if wait > 0:
+                    time.sleep(wait)
+            last_delete_at[handle_key] = time.monotonic()
         avatar_destroyed = bool(handle_key) and _upstream_delete(
             connection["base_url"], handle_key, connection["connection_id"]
         )
