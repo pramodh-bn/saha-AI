@@ -1567,7 +1567,6 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
         style: { view: "rectangle", accentColor: "#44d5bd" },
         onAvatarReady: function (isReady) {
           if (isReady === true) {
-            if (avatar && typeof avatar.muteMic === "function") avatar.muteMic(); // re-assert speak-only
             hideFallback();
             reportReady();
           }
@@ -1576,7 +1575,6 @@ body{font-family:Arial,Helvetica,sans-serif;color:#d2dadf}
           showFallback("Stand-in avatar: " + String(err && err.message ? err.message : err));
         },
       });
-      if (typeof avatar.muteMic === "function") avatar.muteMic(); // speak-only
       hideFallback();
       reportReady();
       flushSpeech();
