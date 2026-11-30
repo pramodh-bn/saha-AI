@@ -1529,8 +1529,9 @@ async function finishTakeMySeatCleanup() {
   if (!confirmed) {
     throw new Error("avatar teardown was not confirmed by both demo frames");
   }
-  // Exactly one backend DELETE for the demo Dana session, awaited before advance.
-  await api("DELETE", "/sessions/" + sid + "/napster-session");
+  // Both iframe SDKs acknowledged teardown above. Exactly one backend DELETE
+  // for the demo Dana session, attested and awaited before advance.
+  await api("DELETE", "/sessions/" + sid + "/napster-session", { client_destroyed: true });
   await api("POST", "/sessions/" + sid + "/advance", { to: "take_my_seat" });
   await api("POST", "/sessions/" + sid + "/advance", { to: "practice" });
   $("practice-input").value = "";
