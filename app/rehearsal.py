@@ -392,6 +392,69 @@ def advance(session_id):
     return jsonify({"state": target}), 200
 
 
+@bp.route("/sessions/<session_id>/transcript-record", methods=["POST"])
+def transcript_record(session_id):
+    """Record one already-final live transcript item without generating a reply.
+
+    Only the browser-owned live transcript may call this. Text is control-cleaned
+    and bounded, item ids are idempotent, and no counterpart model is invoked.
+    The response never echoes the recorded text.
+    """
+    session = state.get_session(session_id)
+    if session is None:
+        return _not_found()
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "invalid_record"}), 400
+    speaker = body.get("speaker")
+    text = body.get("text")
+    item_id = body.get("item_id")
+    if speaker not in ("user", "assistant"):
+        return jsonify({"error": "invalid_speaker"}), 400
+    if not isinstance(item_id, str) or not item_id.strip():
+        return jsonify({"error": "invalid_item_id"}), 400
+    if not isinstance(text, str):
+        return jsonify({"error": "invalid_text"}), 400
+    cleaned = _clean_recorded_text(text)
+    if not cleaned:
+        return jsonify({"error": "invalid_text"}), 400
+    item_id = item_id.strip()[:200]
+
+    with session["lock"]:
+        attempt = session["current"]
+        recorded = attempt.setdefault("recorded_item_ids", [])
+        if item_id in recorded:
+            return jsonify({"status": "duplicate"}), 200
+        if speaker == "user":
+            probe = _is_probe(cleaned)
+            if probe and not attempt["hidden_need_revealed"]:
+                attempt["hidden_need_revealed"] = True
+                attempt["revealed_at_seq"] = len(attempt["user_turns"]) + 1
+            attempt["user_turns"].append({"utterance": cleaned, "probe": probe})
+            attempt["transcript"].append({"speaker": "user", "utterance": cleaned})
+            attempt["next_seq"] = len([
+                turn for turn in attempt["transcript"] if turn["speaker"] == "user"
+            ]) + 1
+        else:
+            attempt["transcript"].append({
+                "speaker": "counterpart", "utterance": cleaned,
+            })
+        recorded.append(item_id)
+    return jsonify({"status": "recorded"}), 200
+
+
+def _clean_recorded_text(text):
+    """Remove control bytes, trim, and bound one transcript utterance."""
+    kept = []
+    for char in text:
+        code = ord(char)
+        if code < 32 and char not in ("\n", "\t"):
+            continue
+        kept.append(char)
+    cleaned = "".join(kept).replace("\r", " ").strip()
+    return cleaned[:2000].strip()
+
+
 @bp.route("/sessions/<session_id>/practice", methods=["POST"])
 def practice(session_id):
     session = state.get_session(session_id)

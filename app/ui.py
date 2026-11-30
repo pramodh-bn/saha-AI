@@ -586,6 +586,15 @@ let cameraOn = false;
 let whisperPending = null;    // {text, suggestion} waiting for user action
 let prevAccepted = false;     // was the last whisper suggestion accepted?
 let turnCount = 0;
+// Live practice transcript state (typed/spoken reconciliation).
+let livePracticeRows = [];
+let livePracticeUserItems = new Set();
+let livePracticeAssistantItems = new Set();
+let livePracticePending = null;
+let livePracticeBusy = false;
+let livePracticeLocalSeq = 0;
+let livePracticeBufferedAssistant = null;
+let livePracticeFinalSeen = false;
 const $ = (id) => document.getElementById(id);
 
 // ---- screen management ----
@@ -730,6 +739,7 @@ $("napster-connect").addEventListener("click", async () => {
         if (window.__napsterSdkStatus !== "readyVideo") { statusEl.setAttribute("data-sdk-status", s); }
         if (s && s !== "readyVideo" && s !== "readyAudio") { setAvatarStatus("connecting", s, false); }
       },
+      onData: (evt) => handlePracticeData(evt),
       onError: (err) => {
         setAvatarStatus("offline fallback", "unavailable", false);
         setAvatarLabel(fallbackLabel());
@@ -1635,6 +1645,190 @@ $("whisper-send-mine").addEventListener("click", () => {
   doSendUtterance(text);
 });
 
+// ---- Live practice transcript (Stage 16n) ----
+// The live SDK owns speech/typed text; the browser only normalizes final
+// `message_received` completed items and records them. No raw frames are shown
+// or logged, and no Conversation system injection is used.
+function practiceLiveReady() {
+  return !!avatarInstance && window.__napsterAvatarReady === true;
+}
+
+function cleanLivePracticeText(value) {
+  if (typeof value !== "string") return "";
+  let kept = "";
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    const code = ch.charCodeAt(0);
+    if (code < 32 && code !== 10 && code !== 9) continue;
+    kept += ch;
+  }
+  return kept.trim().slice(0, 2000).trim();
+}
+
+function normalizeLivePracticeText(value) {
+  const cleaned = cleanLivePracticeText(value);
+  let out = "";
+  let space = false;
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    const code = ch.charCodeAt(0);
+    if (code === 32 || code === 10 || code === 9) {
+      if (!space) out += " ";
+      space = true;
+    } else {
+      out += ch;
+      space = false;
+    }
+  }
+  return out.trim();
+}
+
+function addLivePracticeRow(speaker, text) {
+  livePracticeRows.push({ speaker: speaker, utterance: text });
+  renderTranscript(livePracticeRows);
+  setTurnCount(livePracticeRows.filter((row) => row.speaker === "user").length);
+  if (speaker !== "user") $("dana-caption").textContent = text;
+}
+
+async function recordLiveItem(speaker, text, itemId) {
+  try {
+    await api("POST", "/sessions/" + sid + "/transcript-record", {
+      speaker: speaker,
+      text: text,
+      item_id: itemId,
+    });
+  } catch (e) {
+    // Recording is best-effort; the visible transcript must never hang.
+  }
+}
+
+async function liveWhisperOnce(text) {
+  const suggestion = await fetchWhisper(text);
+  if (suggestion && suggestion !== text) showWhisper(suggestion, text);
+}
+
+function sendPracticeUserCommand(text) {
+  if (!practiceLiveReady() || !avatarInstance ||
+      typeof avatarInstance.sendCommand !== "function") {
+    return false;
+  }
+  const normalized = normalizeLivePracticeText(text);
+  const trigger = !!(livePracticePending &&
+    livePracticePending.text === normalized &&
+    !livePracticePending.reconciled);
+  avatarInstance.sendCommand({
+    type: "send_message",
+    data: {
+      role: "user",
+      text: text,
+      trigger_response: trigger,
+      delay: false,
+    },
+  });
+  return true;
+}
+
+function beginLiveTypedTurn(text) {
+  if (livePracticeBusy) return false;
+  livePracticeBusy = true;
+  livePracticeFinalSeen = true;
+  const itemId = "local-user-" + (++livePracticeLocalSeq);
+  livePracticePending = {
+    text: normalizeLivePracticeText(text),
+    itemId: itemId,
+    reconciled: false,
+  };
+  addLivePracticeRow("user", text);
+  recordLiveItem("user", text, itemId);
+  sendPracticeUserCommand(text);
+  liveWhisperOnce(text);
+  const pendingId = itemId;
+  setTimeout(() => {
+    if (livePracticePending && livePracticePending.itemId === pendingId) {
+      livePracticePending = null;
+      livePracticeBusy = false;
+    }
+  }, 8000);
+  return true;
+}
+
+async function handleLiveUserFinal(text, itemId) {
+  if (livePracticeUserItems.has(itemId)) return;
+  livePracticeUserItems.add(itemId);
+  const normalized = normalizeLivePracticeText(text);
+  const pending = livePracticePending;
+  if (pending && !pending.reconciled &&
+      (pending.itemId === itemId || pending.text === normalized)) {
+    pending.reconciled = true;
+    livePracticePending = null;
+    livePracticeBusy = false;
+    return;
+  }
+  livePracticePending = null;
+  livePracticeBusy = false;
+  await recordLiveItem("user", text, itemId);
+  addLivePracticeRow("user", text);
+  await liveWhisperOnce(text);
+  await flushLiveBufferedAssistant();
+}
+
+async function handleLiveAssistantFinal(text, itemId) {
+  if (livePracticeAssistantItems.has(itemId)) return;
+  livePracticeAssistantItems.add(itemId);
+  const hasUser = livePracticeRows.some((row) => row.speaker === "user");
+  if (!hasUser) {
+    livePracticeBufferedAssistant = { text: text, itemId: itemId };
+    return;
+  }
+  await recordLiveItem("assistant", text, itemId);
+  addLivePracticeRow("assistant", text);
+  await fetchCoachHint(
+    livePracticeRows.filter((row) => row.speaker === "user").length || 1
+  );
+}
+
+async function flushLiveBufferedAssistant() {
+  const buffered = livePracticeBufferedAssistant;
+  if (!buffered) return;
+  livePracticeBufferedAssistant = null;
+  await recordLiveItem("assistant", buffered.text, buffered.itemId);
+  addLivePracticeRow("assistant", buffered.text);
+  await fetchCoachHint(
+    livePracticeRows.filter((row) => row.speaker === "user").length || 1
+  );
+}
+
+function showLiveTranscriptUnavailable() {
+  setStatus("Live transcript unavailable — type instead.");
+  $("practice-input").disabled = false;
+  $("send-utterance").disabled = false;
+}
+
+function handlePracticeData(evt) {
+  if (!evt || typeof evt !== "object") return;
+  if (evt.event === "speech_stopped") {
+    if (!livePracticeFinalSeen) showLiveTranscriptUnavailable();
+    return;
+  }
+  if (evt.event !== "message_received") return;
+  const message = evt.data && evt.data.message;
+  if (!message || typeof message !== "object") return;
+  const role = message.role;
+  const action = message.action;
+  const itemId = message.item_id;
+  if (role !== "user" && role !== "assistant") return;
+  if (action !== "completed") return;
+  if (typeof itemId !== "string" || !itemId) return;
+  const text = cleanLivePracticeText(message.content);
+  if (!text) return;
+  livePracticeFinalSeen = true;
+  if (role === "user") {
+    handleLiveUserFinal(text, itemId).catch(() => {});
+  } else {
+    handleLiveAssistantFinal(text, itemId).catch(() => {});
+  }
+}
+
 // ---- Send utterance ----
 // Enter submits the message; Shift/Ctrl/Cmd+Enter keep the browser default
 // (multi-line or platform behaviour) and do not send.
@@ -1648,6 +1842,12 @@ $("practice-input").addEventListener("keydown", function (e) {
 $("send-utterance").addEventListener("click", async () => {
   const text = $("practice-input").value.trim();
   if (text === "") { await requestFeedback(); return; }
+  if (practiceLiveReady()) {
+    if (livePracticeBusy) return;
+    $("practice-input").value = "";
+    beginLiveTypedTurn(text);
+    return;
+  }
 
   // Show whisper if coach is available, then let the user decide
   $("send-utterance").disabled = true;
@@ -1762,6 +1962,10 @@ $("practice-again").addEventListener("click", async () => {
 });
 
 async function doSendUtterance(text) {
+  if (practiceLiveReady()) {
+    beginLiveTypedTurn(text);
+    return;
+  }
   $("send-utterance").disabled = true;
   $("practice-input").value = "";
   setThinking(true);
@@ -1777,9 +1981,6 @@ async function doSendUtterance(text) {
       $("dana-caption").textContent = danaLines[danaLines.length - 1].utterance;
     }
     setStatus(reply.hidden_need_revealed ? "Dana has revealed a constraint." : "Keep probing.");
-    // Stage 8: have Dana's avatar speak her reply when Napster is connected
-    const counterpartReply = reply && reply.counterpart_reply ? reply.counterpart_reply : "";
-    if (counterpartReply) { avatarSendCommand(counterpartReply); }
     // Stage 15: coaching tip after the exchange, then auto-debrief at six turns.
     await fetchCoachHint(userTurnCount);
     if (userTurnCount >= 6) {
