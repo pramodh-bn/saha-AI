@@ -26,6 +26,10 @@ Contract
    surface through transcript/coach/status/speech/responsive events and a
    second coach response; only explicit Dismiss/Use this/Send mine or an
    explicit practice reset clears it; reading/speaking never auto-sends.
+7. Coach prompt: both ``/coach-whisper`` and ``/coach-hint`` send the owner's
+   verbatim direct-suggestion system message; ``/debrief`` keeps its separate
+   structured-JSON prompt; noncompliant provider output is normalised to bare
+   first-person words.
 
 Run with::
 
