@@ -56,6 +56,12 @@ S16G_CONTRACT = TESTS_DIR / "test_s16g_puppeteer_contract.py"
 SUGGESTION_TITLE = "Words you could say (Dana hasn't heard these)"
 CLEAN_REPLY = "I can be flexible on sign-on."
 PREFIXED_REPLY = 'Suggestion: "I can be flexible on sign-on."'
+EXACT_COACH_PROMPT = (
+    "You are a negotiation coach for a job candidate in a live salary call. "
+    "Reply with only the exact words the candidate should say next, in the "
+    "first person, to the employer. No introduction, no quotation marks, "
+    "no advice"
+)
 ROLE_LINES = (
     "YOU are Alex, the candidate: get more money",
     "Dana, the employer: wants to pay less",
@@ -108,8 +114,12 @@ INIT_SCRIPT = r"""
 class _FakeFireworksHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
-        if length:
-            self.rfile.read(length)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            parsed = json.loads(raw.decode("utf-8")) if raw else {}
+        except Exception:
+            parsed = {}
+        self.server.requests.append(parsed)
         replies = getattr(self.server, "replies", [])
         content = replies.pop(0) if replies else PREFIXED_REPLY
         body = json.dumps({"choices": [{
@@ -132,10 +142,18 @@ class FakeFireworks:
             ("127.0.0.1", 0), _FakeFireworksHandler
         )
         self.httpd.replies = []
+        self.httpd.requests = []
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
     def set_replies(self, replies):
         self.httpd.replies = list(replies)
+
+    def reset_requests(self):
+        self.httpd.requests = []
+
+    @property
+    def requests(self):
+        return list(self.httpd.requests)
 
     @property
     def base_url(self):
@@ -219,6 +237,11 @@ class Harness:
         )
         context.set_default_timeout(15000)
         return context
+
+    def client(self):
+        import main
+
+        return main.app.test_client()
 
 
 _HARNESS = Harness()
@@ -607,6 +630,108 @@ class TestPracticeLayout(unittest.TestCase):
         posts = self._practice_posts()
         self.assertEqual(len(posts), before + 1, "Send mine delivered more than once")
         self.assertEqual(json.loads(posts[-1][2])["utterance"], OWN_TEXT)
+
+
+def _practice_session(client):
+    created = client.post("/api/rehearsal/sessions", json={})
+    session_id = created.get_json()["session_id"]
+    for target in ("take_my_seat", "practice"):
+        client.post("/api/rehearsal/sessions/%s/advance" % session_id,
+                    json={"to": target})
+    return session_id
+
+
+class TestCoachPromptContract(unittest.TestCase):
+    """Both direct-suggestion paths use the owner's exact coach prompt."""
+
+    def setUp(self):
+        self.client = _HARNESS.client()
+        self.session_id = _practice_session(self.client)
+        self._saved = {
+            "FIREWORKS_API_KEY": os.environ.get("FIREWORKS_API_KEY"),
+            "FIREWORKS_BASE_URL": os.environ.get("FIREWORKS_BASE_URL"),
+        }
+        os.environ["FIREWORKS_API_KEY"] = "fake-fireworks-S16t"
+        os.environ["FIREWORKS_BASE_URL"] = _HARNESS.fireworks.base_url
+        _HARNESS.fireworks.set_replies([])
+        _HARNESS.fireworks.reset_requests()
+
+    def tearDown(self):
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def _system_prompts(self):
+        prompts = []
+        for payload in _HARNESS.fireworks.requests:
+            messages = payload.get("messages") or []
+            if messages and messages[0].get("role") == "system":
+                prompts.append(messages[0].get("content"))
+        return prompts
+
+    def test_coach_whisper_sends_exact_system_message(self):
+        response = self.client.post(
+            "/api/rehearsal/sessions/%s/coach-whisper" % self.session_id,
+            json={"utterance": "Can you improve the base?"},
+        )
+        self.assertEqual(response.status_code, 200)
+        prompts = self._system_prompts()
+        self.assertTrue(prompts, "coach-whisper made no Fireworks request")
+        self.assertEqual(prompts[0], EXACT_COACH_PROMPT,
+                         "coach-whisper did not send the exact system prompt")
+
+    def test_coach_hint_sends_same_exact_system_message(self):
+        response = self.client.get(
+            "/api/rehearsal/sessions/%s/coach-hint" % self.session_id
+        )
+        self.assertEqual(response.status_code, 200)
+        prompts = self._system_prompts()
+        self.assertTrue(prompts, "coach-hint made no Fireworks request")
+        self.assertEqual(prompts[-1], EXACT_COACH_PROMPT,
+                         "coach-hint did not send the exact system prompt")
+
+    def test_debrief_prompt_is_unchanged_structured_prompt(self):
+        for turn in range(6):
+            self.client.post(
+                "/api/rehearsal/sessions/%s/practice" % self.session_id,
+                json={"utterance": "Discovery turn %d" % turn},
+            )
+        response = self.client.get(
+            "/api/rehearsal/sessions/%s/debrief" % self.session_id
+        )
+        self.assertEqual(response.status_code, 200)
+        debrief = [p for p in self._system_prompts()
+                   if p and "JSON object" in p]
+        self.assertTrue(debrief, "debrief made no structured Fireworks request")
+        prompt = debrief[-1]
+        self.assertNotEqual(prompt, EXACT_COACH_PROMPT,
+                            "debrief reused the direct-suggestion prompt")
+        for key in ('"summary"', '"strengths"', '"improvements"', '"scripts"',
+                    "valid JSON only"):
+            self.assertIn(key, prompt,
+                          "debrief prompt lost its structured key %r" % key)
+
+    def test_noncompliant_provider_output_renders_bare_utterance(self):
+        _HARNESS.fireworks.set_replies([
+            'Try saying: "I need a higher base to say yes." Also, you should pause.'
+        ])
+        response = self.client.post(
+            "/api/rehearsal/sessions/%s/coach-whisper" % self.session_id,
+            json={"utterance": "Can you improve the base?"},
+        )
+        self.assertEqual(response.status_code, 200)
+        suggestion = (response.get_json() or {}).get("suggestion", "")
+        self.assertEqual(suggestion, "I need a higher base to say yes.")
+        self.assertNotIn('"', suggestion)
+        self.assertNotIn("\u201c", suggestion)
+        self.assertIsNone(
+            re.match(r"^(suggestion|try saying|try responding|if they deflect|"
+                     r"alex should|consider|good start|also)\b",
+                     suggestion, re.IGNORECASE),
+            "rendered suggestion still carries advice/meta-coaching",
+        )
 
 
 class TestS16tCumulativeSubset(unittest.TestCase):
