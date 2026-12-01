@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import threading
+import time
 import unittest
 import http.server
 from pathlib import Path
@@ -105,8 +106,10 @@ class _FakeFireworksHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         if length:
             self.rfile.read(length)
+        replies = getattr(self.server, "replies", [])
+        content = replies.pop(0) if replies else PREFIXED_REPLY
         body = json.dumps({"choices": [{
-            "message": {"role": "assistant", "content": PREFIXED_REPLY},
+            "message": {"role": "assistant", "content": content},
             "finish_reason": "stop",
         }]}).encode("utf-8")
         self.send_response(200)
@@ -124,7 +127,11 @@ class FakeFireworks:
         self.httpd = http.server.ThreadingHTTPServer(
             ("127.0.0.1", 0), _FakeFireworksHandler
         )
+        self.httpd.replies = []
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def set_replies(self, replies):
+        self.httpd.replies = list(replies)
 
     @property
     def base_url(self):
@@ -264,11 +271,34 @@ def _visible_title_count(page):
 
 class TestPracticeLayout(unittest.TestCase):
     def setUp(self):
+        _HARNESS.fireworks.set_replies([])
         self.context = _HARNESS.context()
         self.page = self.context.new_page()
+        self.requests = []
+        self.page.on(
+            "request",
+            lambda request: self.requests.append(
+                (request.method, request.url, request.post_data or "")
+            ),
+        )
 
     def tearDown(self):
         self.context.close()
+
+    def _practice_posts(self):
+        return [entry for entry in self.requests
+                if entry[0] == "POST" and entry[1].endswith("/practice")]
+
+    def _show_suggestion(self, page, text=OWN_TEXT):
+        page.fill("#practice-input", text)
+        page.click("#send-utterance")
+        self.assertTrue(
+            _wait(page, "() => { var el = document.getElementById('whisper-text');"
+                        " return !!el && el.textContent.trim() === %r; }" % CLEAN_REPLY,
+                  timeout=10000),
+            "suggestion did not appear",
+        )
+        return page.locator("#whisper-text").inner_text()
 
     def test_three_areas_no_alex_card_and_role_copy_unchanged(self):
         self.page.goto(_HARNESS.base_url + "/")
@@ -396,6 +426,92 @@ class TestPracticeLayout(unittest.TestCase):
                       if entry.get("speaker") == "user"]
         self.assertEqual(user_turns, [OWN_TEXT],
                          "the suggestion leaked into the user transcript")
+
+
+    def test_active_suggestion_persists_through_events_and_timer(self):
+        _goto_practice(self.page)
+        text = self._show_suggestion(self.page)
+        self.assertEqual(_visible_title_count(self.page), 1)
+        self.assertEqual(self._practice_posts(), [],
+                         "showing a suggestion sent it without a click")
+        time.sleep(3.2)
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(), text.strip(),
+            "the suggestion changed or expired on a timer",
+        )
+        self.page.evaluate(
+            "() => renderTranscript([{speaker:'counterpart', utterance:'Dana line'}])"
+        )
+        self.page.evaluate("() => renderCoachHint(1, 'A coach tip')")
+        self.page.evaluate("() => setStatus('Dana connected')")
+        self.page.evaluate("() => handlePracticeData({event:'speech_stopped', data:{}})")
+        self.page.evaluate(
+            "() => handlePracticeData({event:'message_received', data:{message:"
+            "{role:'assistant', action:'completed', content:'Dana completes a turn',"
+            " item_id:'dana-1'}}})"
+        )
+        self.page.set_viewport_size({"width": 375, "height": 667})
+        time.sleep(0.2)
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        time.sleep(0.2)
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(), text.strip(),
+            "an unrelated event hid or replaced the pending suggestion",
+        )
+        self.assertEqual(_visible_title_count(self.page), 1,
+                         "an unrelated event duplicated the suggestion surface")
+        self.assertEqual(self._practice_posts(), [],
+                         "reading/speaking auto-sent the suggestion")
+
+    def test_second_coach_response_does_not_overwrite_pending(self):
+        second = "Let us revisit the base range."
+        _HARNESS.fireworks.set_replies([
+            PREFIXED_REPLY,
+            'Suggestion: "%s"' % second,
+        ])
+        _goto_practice(self.page)
+        first_text = self._show_suggestion(self.page)
+        self.page.fill("#practice-input", "A different line while pending")
+        self.page.click("#send-utterance")
+        time.sleep(1.2)
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(),
+            first_text.strip(),
+            "a second coach response overwrote the pending suggestion",
+        )
+        self.assertNotIn(second, self.page.inner_text("#practice"),
+                         "the deferred second suggestion is rendering simultaneously")
+        self.assertEqual(_visible_title_count(self.page), 1)
+        self.assertEqual(self._practice_posts(), [])
+
+    def test_use_and_send_deliver_exactly_once_on_explicit_click(self):
+        _goto_practice(self.page)
+        self._show_suggestion(self.page)
+        self.page.get_by_role("button", name=re.compile(r"^.*Use this$")).click()
+        self.assertTrue(
+            _wait(self.page,
+                  "() => document.querySelectorAll('#transcript p').length >= 1",
+                  timeout=10000),
+            "Use this did not send the suggestion",
+        )
+        posts = self._practice_posts()
+        self.assertEqual(len(posts), 1, "Use this delivered more than once")
+        self.assertEqual(json.loads(posts[0][2])["utterance"], CLEAN_REPLY)
+        self.assertEqual(self.page.locator("#whisper-text").inner_text().strip(), "",
+                         "Use this did not return the surface to idle")
+
+        before = len(self._practice_posts())
+        self._show_suggestion(self.page)
+        self.page.get_by_role("button", name=re.compile(r"^Send mine$")).click()
+        self.assertTrue(
+            _wait(self.page,
+                  "() => document.querySelectorAll('#transcript p').length >= 3",
+                  timeout=10000),
+            "Send mine did not send the user's own words",
+        )
+        posts = self._practice_posts()
+        self.assertEqual(len(posts), before + 1, "Send mine delivered more than once")
+        self.assertEqual(json.loads(posts[-1][2])["utterance"], OWN_TEXT)
 
 
 class TestS16tCumulativeSubset(unittest.TestCase):
