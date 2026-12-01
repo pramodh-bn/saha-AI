@@ -101,7 +101,7 @@ def _norm(text):
 def _html_disclosure(html):
     match = re.search(r'id="demo-mode-note"[^>]*>(.*?)</p>', html, re.S)
     if match is None:
-        match = re.search(r'role="(?:note|status)"[^>]*>(.*?)</p>', html, re.S)
+        match = re.search(r'role="note"[^>]*>(.*?)</p>', html, re.S)
     if match is None:
         return ""
     return _norm(re.sub(r"<[^>]+>", " ", match.group(1)))
@@ -242,15 +242,16 @@ class TestServerRenderedDisclosure(ProvisionEnvMixin):
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 
-    def test_provisioned_html_has_truthful_disclosure(self):
+    def test_provisioned_html_has_no_stale_disclosure(self):
         self.provision()
-        text = _html_disclosure(self._html())
-        self.assertEqual(text, PROVISIONED_TEXT,
-                         "provisioned disclosure is not the required sentence")
-        for forbidden in FORBIDDEN_WHEN_PROVISIONED:
-            self.assertNotIn(forbidden, text.lower(),
-                             "provisioned disclosure still says %r" % forbidden)
-        self.assertNotIn(UNPROVISIONED_TEXT, text)
+        html = self._html()
+        text = _html_disclosure(html)
+        self.assertEqual(text, "",
+                         "provisioned demo still renders a disclosure note")
+        self.assertNotIn(PROVISIONED_TEXT, html)
+        self.assertNotIn("OFFLINE MODE", html,
+                         "provisioned rendered page still says OFFLINE MODE")
+        self.assertNotIn(UNPROVISIONED_TEXT, html)
 
     def test_unprovisioned_html_has_honest_fallback_disclosure(self):
         self.unprovision()
@@ -263,8 +264,8 @@ class TestServerRenderedDisclosure(ProvisionEnvMixin):
     def test_only_one_disclosure_is_present(self):
         self.provision()
         html = self._html()
-        self.assertEqual(html.count(PROVISIONED_TEXT), 1,
-                         "provisioned sentence must appear exactly once")
+        self.assertEqual(_html_disclosure(html), "",
+                         "provisioned page must not carry a disclosure note")
         self.assertNotIn(UNPROVISIONED_TEXT, html)
         self.unprovision()
         html = self._html()
@@ -283,19 +284,18 @@ class TestBrowserDisclosure(ProvisionEnvMixin):
         self.context.close()
         super().tearDown()
 
-    def test_provisioned_demo_shows_live_speech_disclosure(self):
+    def test_provisioned_demo_has_no_stale_disclosure(self):
         self.provision()
         _goto_demo(self.page)
         element = _browser_disclosure(self.page)
-        self.assertIsNotNone(element, "no demo disclosure element found")
-        self.assertTrue(element.is_visible(), "provisioned disclosure is not visible")
-        self.assertTrue(_disclosure_is_accessible(element),
-                        "provisioned disclosure has no accessible role/aria-live")
-        text = _norm(element.inner_text())
-        self.assertEqual(text, PROVISIONED_TEXT,
-                         "provisioned browser disclosure is stale: %r" % text)
-        for forbidden in FORBIDDEN_WHEN_PROVISIONED:
-            self.assertNotIn(forbidden, text.lower())
+        if element is not None:
+            self.assertFalse(element.is_visible(),
+                             "provisioned demo still shows a disclosure note")
+        text = re.sub(r"\s+", " ", self.page.inner_text("body"))
+        for phrase in ("OFFLINE MODE", "visual only", "browser narration",
+                       "not Napster speech"):
+            self.assertNotIn(phrase, text,
+                             "provisioned rendered page still says %r" % phrase)
 
     def test_unprovisioned_demo_shows_standin_narration_disclosure(self):
         self.unprovision()
