@@ -400,6 +400,61 @@ class TestTurnAwareSuggestions(unittest.TestCase):
                          "a stale prior-turn event regressed the hint")
         self.assertEqual(self._coach_requests(), 2)
 
+    def test_new_local_typed_turn_advances_hint(self):
+        _HARNESS.fireworks.set_replies([
+            ('Suggestion: "%s"' % HINT1, 0),
+            ('Suggestion: "%s"' % HINT2, 0),
+            ('Suggestion: "An older turn response that must be ignored."', 0),
+        ])
+        session_id = _goto_practice_live(self.page)
+        _emit_user(self.page, TURN1, "u1")
+        self.assertTrue(_wait_hint(self.page, HINT1), "first hint never appeared")
+        # Reading Hint 1 alone sends nothing.
+        self.assertEqual(self.page.evaluate("() => window.__sendCommands || []"), [])
+        self.assertEqual(self._practice_posts(), [])
+
+        self.page.fill("#practice-input", TURN2)
+        self.page.click("#send-utterance")
+        # Resolve the typed pending state as the vendor echo path would.
+        _emit_user(self.page, TURN2, "local-user-1")
+        self.assertTrue(
+            _wait_hint(self.page, HINT2, timeout=10000),
+            "a new local typed turn did not advance the right-column hint",
+        )
+        self.assertEqual(self._coach_requests(), 2,
+                         "the typed turn did not request exactly one new hint")
+
+        commands = [command for command in
+                    self.page.evaluate("() => window.__sendCommands || []")
+                    if command.get("type") == "send_message"]
+        self.assertEqual(len(commands), 1, "the typed turn was sent more than once")
+        self.assertEqual((commands[0].get("data") or {}).get("text"), TURN2)
+        snapshot = self.page.request.get(
+            _HARNESS.base_url + "/api/rehearsal/sessions/%s" % session_id
+        ).json()
+        typed_rows = [entry["utterance"] for entry in snapshot["transcript"]
+                      if entry.get("speaker") == "user"
+                      and entry.get("utterance") == TURN2]
+        self.assertEqual(len(typed_rows), 1,
+                         "the typed turn was persisted more than once")
+
+        # Duplicate typed echo must not request or replace again.
+        _emit_user(self.page, TURN2, "local-user-1")
+        time.sleep(0.6)
+        self.assertEqual(_hint(self.page), HINT2,
+                         "a duplicate typed echo changed the hint")
+        self.assertEqual(self._coach_requests(), 2,
+                         "a duplicate typed echo requested another hint")
+
+        # A delayed/uncorrelated older response cannot regress the hint.
+        self.page.evaluate(
+            "async () => { const s = await fetchWhisper('older turn');"
+            " if (s) showWhisper(s, 'older turn'); }"
+        )
+        time.sleep(0.6)
+        self.assertEqual(_hint(self.page), HINT2,
+                         "a stale older response regressed the typed-turn hint")
+
     def test_stale_async_response_cannot_win(self):
         _HARNESS.fireworks.set_replies([
             ('Suggestion: "%s"' % HINT1, 1.2),
