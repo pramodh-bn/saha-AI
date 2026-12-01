@@ -586,6 +586,8 @@ let liveSpeechTimer = null;
 let liveTurnUserFinal = false;
 let liveTurnUserPersisted = false;
 let liveTurnUserPromise = null;
+let liveTurnSeq = 0;
+let liveHintSeq = 0;
 const $ = (id) => document.getElementById(id);
 
 // ---- screen management ----
@@ -1661,9 +1663,11 @@ async function fetchWhisper(utterance) {
   return null;
 }
 
-function showWhisper(suggestion, originalText) {
-  if (whisperPending) return;
-  whisperPending = { suggestion, originalText };
+function showWhisper(suggestion, originalText, turnSeq) {
+  const seq = (typeof turnSeq === "number") ? turnSeq : liveTurnSeq;
+  if (seq <= liveHintSeq) return;
+  liveHintSeq = seq;
+  whisperPending = { suggestion, originalText, turnSeq: seq };
   $("whisper-text").textContent = suggestion;
   const idle = $("whisper-idle");
   if (idle) idle.hidden = true;
@@ -1763,9 +1767,9 @@ async function recordLiveItemOnce(speaker, text, itemId) {
   }
 }
 
-async function liveWhisperOnce(text) {
+async function liveWhisperOnce(text, turnSeq) {
   const suggestion = await fetchWhisper(text);
-  if (suggestion && suggestion !== text) showWhisper(suggestion, text);
+  if (suggestion && suggestion !== text) showWhisper(suggestion, text, turnSeq);
 }
 
 function sendPracticeUserCommand(text) {
@@ -1813,6 +1817,8 @@ function resetLivePracticeState() {
   livePracticeBusy = false;
   livePracticeLocalSeq = 0;
   livePracticeBufferedAssistant = null;
+  liveTurnSeq = 0;
+  liveHintSeq = 0;
   closeLiveTurn();
   hideTypedPracticeFallback();
   prevAccepted = false;
@@ -1878,10 +1884,12 @@ async function beginLiveTypedTurn(text) {
   if (livePracticeBusy) return false;
   livePracticeBusy = true;
   hideTypedPracticeFallback();
+  const turnSeq = ++liveTurnSeq;
   const itemId = "local-user-" + (++livePracticeLocalSeq);
   const pending = {
     text: normalizeLivePracticeText(text),
     itemId: itemId,
+    turnSeq: turnSeq,
     recorded: false,
     sent: false,
     reconciled: false,
@@ -1905,7 +1913,7 @@ async function beginLiveTypedTurn(text) {
   liveTurnUserFinal = true;
   liveTurnUserPromise = Promise.resolve(true);
   unlockTypedAfterEcho(itemId);
-  await liveWhisperOnce(text);
+  await liveWhisperOnce(text, turnSeq);
   await flushLiveBufferedAssistant();
   return true;
 }
@@ -1929,7 +1937,7 @@ async function retryPendingTypedTurn() {
   liveTurnUserFinal = true;
   liveTurnUserPromise = Promise.resolve(true);
   unlockTypedAfterEcho(pending.itemId);
-  await liveWhisperOnce(pending.text);
+  await liveWhisperOnce(pending.text, pending.turnSeq);
   await flushLiveBufferedAssistant();
 }
 
@@ -1961,6 +1969,7 @@ async function handleLiveUserFinal(text, itemId) {
   livePracticeBusy = false;
   liveTurnUserFinal = true;
   liveTurnUserPersisted = false;
+  const turnSeq = ++liveTurnSeq;
   const userTurn = (async () => {
     const recorded = await recordLiveItemOnce("user", text, itemId);
     if (!recorded) {
@@ -1974,7 +1983,7 @@ async function handleLiveUserFinal(text, itemId) {
     livePracticeUserProcessing.delete(itemId);
     liveTurnUserPersisted = true;
     addLivePracticeRow("user", text);
-    await liveWhisperOnce(text);
+    await liveWhisperOnce(text, turnSeq);
     return true;
   })();
   liveTurnUserPromise = userTurn;
@@ -2132,6 +2141,7 @@ $("send-utterance").addEventListener("click", async () => {
     beginLiveTypedTurn(text);
     return;
   }
+  if (whisperPending) return;
 
   // Show whisper if coach is available, then let the user decide
   $("send-utterance").disabled = true;
@@ -2143,7 +2153,7 @@ $("send-utterance").addEventListener("click", async () => {
   if (suggestion && suggestion !== text) {
     // Let user decide: use suggestion or send their own
     $("practice-input").value = "";
-    showWhisper(suggestion, text);
+    showWhisper(suggestion, text, ++liveTurnSeq);
     return;
   }
   // No whisper (not configured or same text) — send directly
