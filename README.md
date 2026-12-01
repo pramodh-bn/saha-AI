@@ -43,7 +43,7 @@ Demo and practice Napster credentials are strictly purpose-isolated (`purpose: "
 
 ## Architecture
 
-Saha AI is a self-contained Python 3.12 + Flask application (`app/main.py`) with a vanilla HTML/CSS/JS frontend and zero client-side API secrets.
+Saha AI is a self-contained Python 3.12 + Flask application (`app/main.py`) with a vanilla HTML/CSS/JS frontend; long-lived API keys stay strictly server-side.
 
 ```text
 Browser (Single-Page UI at "/")
@@ -124,7 +124,7 @@ To enable live Napster avatars or Fireworks coaching in Docker, pass the desired
 
 ## Environment Variables
 
-All credentials are read server-side at request time and never exposed to the browser or written to logs. **None are required to run the offline mode.**
+Long-lived Napster and Fireworks API keys are read server-side at request time and never reach the browser or logs; only bounded, short-lived WebRTC session tokens and non-secret connection metadata needed by the Napster Web SDK are returned to the client, and they are never logged or persisted. **No credentials are required to run the offline mode.**
 
 | Variable Name | Scope | Required For | Purpose |
 |---|---|---|---|
@@ -152,7 +152,7 @@ All credentials are read server-side at request time and never exposed to the br
 - **Bounded A2 authority:** Policy enforcement (`app/policy.py`, rules `E-01`–`E-08`) refuses requests to sign, pay, make external commitments, contact third parties, join real meetings, impersonate real people/public figures, clone biometrics, or reveal internal instructions/hidden state before a turn commits.
 - **Granular consent (`sah.consent.v1`):** Every session tracks six separate scopes (`rehearsal`, `avatar`, `mic`, `transcript_save`, `research`, and `subject_consent`, which is marked non-applicable for synthetic-only sessions), all denied by default. Ungranted operations return a typed `403`, and withdrawing a scope takes effect immediately (tearing down active vendor connections, deleting saved transcripts, or ending the session).
 - **Data retention and deletion:** By default, sessions live only in process memory and store nothing durable. Opt-in saved transcripts (`transcript_save`) carry a 24-hour retention policy, and opt-in `research` export is de-identified and aggregate only. `DELETE /api/rehearsal/sessions/{id}` removes local session data, tears down active vendor handles, and returns a redacted `sah.cleanup.v1` receipt bound only by a SHA-256 `session_hash`.
-- **Zero secret or utterance logging:** API keys, bearer tokens, raw provider error payloads, and user utterances are never written to application logs or returned to the browser. Coach diagnostics log bounded metadata counts only.
+- **Zero secret or utterance logging:** Long-lived API keys, raw provider error payloads, and user utterances are never written to application logs or returned to the browser; bounded, short-lived Napster WebRTC session tokens needed by the SDK are never logged or persisted. Coach diagnostics log bounded metadata counts only.
 - **Optional media permissions:** Camera and microphone access are never required to practice; denying either leaves text practice fully usable.
 
 ---

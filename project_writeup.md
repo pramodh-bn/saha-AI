@@ -6,15 +6,15 @@ Most people leave money on the table in salary negotiations not because they don
 
 A user opens Saha AI and watches a short demo: two live AI avatars — Demo Alex (candidate body double) and Demo Dana (hiring manager) — play out a scripted six-exchange negotiation in real time. Alex makes an ask, Dana pushes back, and the user studies Alex's moves and Dana's objections before taking the seat themselves.
 
-Then the user clicks "Take Alex's seat." Both demo avatars tear down cleanly before practice starts. Now the user is Alex. Clicking "Connect Dana" opens Practice Dana as a live animated avatar with voice and video powered by Napster Companion API in conversation mode. The user speaks or types their opening offer, and Dana responds dynamically in character — different every time. Without live avatar credentials, Dana runs in text mode via Fireworks AI with a deterministic offline fallback.
+Then the user clicks "Take Alex's seat." Both demo avatars tear down cleanly before practice starts. Now the user is Alex. Clicking "Connect Dana" opens Practice Dana as a live animated avatar with voice and video powered by Napster Companion API in conversation mode. The user speaks or types their opening offer, and Dana responds dynamically in character. Without live avatar credentials, Dana runs in text mode via Fireworks AI with a deterministic offline fallback.
 
-Meanwhile, Coach Alex watches alongside the session, offering live whispers and a tip after each exchange. After six turns in text practice — or when the user finishes — a debrief and feedback flow summarises what landed well, where they gave ground too fast, and two or three exact scripts for the next round. "Practice again" resets for another attempt, and one-click deletion clears local data and vendor connections.
+Meanwhile, Coach Alex watches alongside the session, offering live whispers and a tip after each exchange. After six turns in text practice — or when the user finishes — a debrief and feedback flow summarises what landed well, where they gave ground too fast, and two or three exact scripts for the next round. "Practice again" resets for another attempt, and deletion clears local data and vendor connections.
 
 **The technology**
 
-Saha AI coordinates four AI roles across two services. Napster Companion API powers three real-time WebRTC video and voice avatars — live sessions, not pre-rendered clips. Because the Napster Web SDK permits one widget per JavaScript context, the demo runs Demo Alex and Demo Dana in two isolated same-origin iframes, serializing Puppeteer talk commands with muted microphones and isolated demo credentials. Practice Dana uses a separate Conversation agent with explicit consent gates and live transcript reconciliation.
+Saha AI coordinates four AI roles across two services. Napster Companion API powers three real-time WebRTC video and voice avatars — live sessions, not pre-rendered clips. Because the Napster Web SDK allows one widget per context, the demo runs Demo Alex and Demo Dana in isolated iframes, serializing Puppeteer talk commands with muted mics and isolated demo credentials. Practice Dana uses a separate Conversation agent with explicit consent gates and live transcript reconciliation.
 
-Fireworks AI (defaulting to DeepSeek V4.1 Flash, configurable server-side) powers the fourth agent, Coach Alex — whispers, tips, and debriefs — plus text-mode Dana replies. All API keys stay server-side; no credentials reach the browser.
+Fireworks AI (defaulting to DeepSeek V4.1 Flash, configurable server-side) powers Coach Alex — whispers, tips, and debriefs — plus text-mode Dana replies. Long-lived API keys never reach the browser or logs; only bounded, short-lived SDK session material reaches the client and is not logged or persisted.
 
 **How it was built**
 
