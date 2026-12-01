@@ -333,10 +333,7 @@ p{margin:.4rem 0}
       <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
     </div>
   </div>
-  <p id="demo-mode-note" style="color:#9baab8;font-size:10px;margin:0 0 12px">
-    <strong style="color:#7ad5c6">Live Napster avatars: visual only.</strong>
-    Audio is browser narration, not Napster speech.
-  </p>
+  <p id="demo-mode-note" role="note" style="color:#9baab8;font-size:10px;margin:0 0 12px">__DEMO_DISCLOSURE_TEXT__</p>
   <div class="demo-grid">
     <div class="demo-person">
       <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="autoplay; microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>

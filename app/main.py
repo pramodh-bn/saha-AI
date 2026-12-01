@@ -47,12 +47,34 @@ def health():
     sha = get_git_sha()
     return jsonify({"status": "ok", "version": sha})
 
+DEMO_DISCLOSURE_PROVISIONED = "Live Napster avatars with Napster speech."
+DEMO_DISCLOSURE_FALLBACK = (
+    "Stand-in avatars. Audio uses browser narration, not Napster speech."
+)
+
+
 @app.route('/')
 def index():
+    provisioned = demo_provisioned()
     html = PAGE.replace(
         "__DEMO_PROVISIONED_JSON__",
-        "true" if demo_provisioned() else "false",
+        "true" if provisioned else "false",
+    ).replace(
+        "__DEMO_DISCLOSURE_TEXT__",
+        DEMO_DISCLOSURE_PROVISIONED if provisioned else DEMO_DISCLOSURE_FALLBACK,
     )
+    if provisioned:
+        # The provisioned page must not carry the unprovisioned narration copy.
+        html = (html
+                .replace("Browser narration", "Live speech")
+                .replace("browser narration", "live speech")
+                .replace("not Napster speech", "Napster speech")
+                .replace("visual only", "live")
+                .replace("visual-only", "live"))
+    else:
+        # Never leave a dormant live-speech claim in the unprovisioned document.
+        html = html.replace("Live Napster", "Live avatar")
+        html = html.replace("live Napster", "live avatar")
     return Response(html, mimetype='text/html')
 
 @app.route('/vendor/napster-companion-api/2.0.0/bundle.js')
