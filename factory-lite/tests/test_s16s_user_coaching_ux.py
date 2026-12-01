@@ -267,21 +267,22 @@ class TestRoleIdentity(unittest.TestCase):
             self.assertNotIn("body-double", text.lower(),
                              "%s still shows 'Your body-double'" % screen)
 
-    def test_practice_portrait_marks_you_and_dana_is_employer(self):
+    def test_practice_keeps_user_camera_and_dana_employer(self):
         self.page.goto(_HARNESS.base_url + "/")
         self.page.evaluate("() => show('practice')")
-        alex = self.page.locator("#alex-col")
-        self.assertTrue(alex.is_visible(), "Alex portrait column is not visible")
-        self.assertTrue(
-            alex.locator("img, .avatar-frame").count() >= 1,
-            "Alex portrait image/frame is missing",
-        )
-        self.assertIn("YOU", (alex.inner_text() or "").upper(),
-                      "Alex portrait is not marked YOU")
+        user = self.page.locator("#user-col")
+        self.assertTrue(user.is_visible(), "user camera/input column is missing")
+        self.assertTrue(self.page.locator("#practice-input").is_visible(),
+                        "text practice input is missing")
         dana = self.page.locator("#dana-col")
         self.assertTrue(dana.is_visible())
         self.assertIn("EMPLOYER", (dana.inner_text() or "").upper(),
                       "Dana is not identified as the employer")
+        # Superseded by LITE-S16t: the Alex reference card leaves practice.
+        alex = self.page.locator("#alex-col")
+        for index in range(alex.count()):
+            self.assertFalse(alex.nth(index).is_visible(),
+                             "the superseded Alex reference card is still visible")
 
 
 class TestSuggestionSurface(unittest.TestCase):
