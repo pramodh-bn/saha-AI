@@ -22,6 +22,10 @@ Contract
    send still works.
 5. Dana connection states, user camera/text input, transcript, normalization,
    split demo, cleanup, disclosure, debrief/feedback and accessibility remain.
+6. Persistence: a pending right-column suggestion keeps its exact text and DOM
+   surface through transcript/coach/status/speech/responsive events and a
+   second coach response; only explicit Dismiss/Use this/Send mine or an
+   explicit practice reset clears it; reading/speaking never auto-sends.
 
 Run with::
 
@@ -462,6 +466,97 @@ class TestPracticeLayout(unittest.TestCase):
                          "an unrelated event duplicated the suggestion surface")
         self.assertEqual(self._practice_posts(), [],
                          "reading/speaking auto-sent the suggestion")
+
+    def test_pending_suggestion_is_stable_against_all_non_user_events(self):
+        _goto_practice(self.page)
+        text = self._show_suggestion(self.page)
+        surface = self.page.locator("#whisper-panel").first
+        surface.evaluate("(el) => el.setAttribute('data-s16t-surface', 'pending')")
+        self.assertEqual(_visible_title_count(self.page), 1)
+
+        # Connection/status change after the suggestion is pending.
+        self.page.click("#practice-connect")
+        self.assertTrue(
+            _wait(self.page,
+                  "() => document.querySelector('#practice-connect-status')"
+                  ".textContent.trim() === 'Dana connected'",
+                  timeout=15000),
+            "practice did not reach the connected state",
+        )
+
+        # Representative non-user-clear events that must not write rows.
+        self.page.evaluate("() => setStatus('Dana connected')")
+        for event in ("speech_started", "speech_stopped", "speech_final"):
+            self.page.evaluate(
+                "(name) => handlePracticeData({event: name, data: {}})", event
+            )
+
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(), text.strip(),
+            "a non-user event replaced the pending suggestion",
+        )
+        self.assertEqual(
+            self.page.evaluate(
+                "() => document.getElementById('whisper-panel')"
+                ".getAttribute('data-s16t-surface')"
+            ),
+            "pending",
+            "a non-user event swapped in a different suggestion surface",
+        )
+        self.assertEqual(_visible_title_count(self.page), 1,
+                         "a non-user event created a second surface")
+        self.assertEqual(self.page.locator("#transcript p").count(), 0,
+                         "merely reading/speaking the suggestion wrote a transcript row")
+        self.assertEqual(self.page.evaluate("() => window.__sendCommands || []"), [],
+                         "merely reading/speaking the suggestion sent a live command")
+
+        # Rendering/coach/Dana-completion events may change the transcript but
+        # must not touch the pending suggestion.
+        self.page.evaluate(
+            "() => renderTranscript([{speaker:'counterpart', utterance:'Dana line'}])"
+        )
+        self.page.evaluate("() => renderCoachHint(1, 'A coach tip')")
+        self.page.evaluate(
+            "() => handlePracticeData({event:'message_received', data:{message:"
+            "{role:'assistant', action:'completed', content:'Dana completes a turn',"
+            " item_id:'dana-1'}}})"
+        )
+        self.page.set_viewport_size({"width": 375, "height": 667})
+        time.sleep(0.2)
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        time.sleep(0.2)
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(), text.strip(),
+            "transcript/coach/responsive events replaced the pending suggestion",
+        )
+        self.assertEqual(_visible_title_count(self.page), 1)
+
+        # A second coach response must not overwrite the pending line.
+        second = "Let us revisit the base range."
+        _HARNESS.fireworks.set_replies(['Suggestion: "%s"' % second])
+        self.page.evaluate(
+            "async () => { const s = await fetchWhisper('second');"
+            " if (s) showWhisper(s, 'second'); }"
+        )
+        time.sleep(0.8)
+        self.assertEqual(
+            self.page.locator("#whisper-text").inner_text().strip(), text.strip(),
+            "a second coach response overwrote the pending suggestion",
+        )
+        self.assertNotIn(second, self.page.inner_text("#practice"),
+                         "the second response renders a competing suggestion")
+        self.assertEqual(_visible_title_count(self.page), 1)
+
+        # Explicit Dismiss is still allowed to restore idle.
+        self.page.click("#whisper-dismiss")
+        self.assertTrue(
+            _wait(self.page,
+                  "() => document.getElementById('whisper-text').textContent.trim() === ''",
+                  timeout=6000),
+            "Dismiss did not restore the idle surface",
+        )
+        self.assertEqual(self._practice_posts(), [],
+                         "Dismiss sent the suggestion instead of clearing it")
 
     def test_second_coach_response_does_not_overwrite_pending(self):
         second = "Let us revisit the base range."
