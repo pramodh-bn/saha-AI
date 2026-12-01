@@ -16,6 +16,7 @@ import copy
 import http.client
 import json
 import os
+import re
 import urllib.parse
 import uuid
 
@@ -44,9 +45,9 @@ DANA_SYSTEM_PROMPT = (
 # Stage 15: offline coach hints and scripted debrief so the coaching layer always
 # works without credentials or a paid call.
 COACH_HINTS_FALLBACK = [
-    "Good start. Consider anchoring $5–10k above your real target to leave room to give ground.",
-    "Try responding to their counter with a question: 'What flexibility do you have on the base?'",
-    "When they cite budget limits, pivot to total comp: sign-on, bonus, or equity.",
+    "Could you share how you arrived at that base range?",
+    "What flexibility do you have on the base?",
+    "Could we explore a sign-on bonus to bridge the gap?",
 ]
 
 DEBRIEF_FALLBACK = {
@@ -316,6 +317,27 @@ def _parse_debrief(raw):
     return parsed
 
 
+def _direct_utterance(text):
+    """Return only candidate words, stripping common coach meta labels."""
+    if not isinstance(text, str):
+        return ""
+    value = " ".join(text.strip().split())
+    prefix = re.compile(
+        r"^\s*(?:suggestion|try saying|try responding|if they deflect,?\s*say|"
+        r"alex should|consider|good start)\b[\s:,\-\u2013\u2014]*",
+        re.IGNORECASE,
+    )
+    for _ in range(4):
+        stripped = prefix.sub("", value).strip()
+        if stripped == value:
+            break
+        value = stripped
+    pairs = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
+    while len(value) >= 2 and value[0] in pairs and value[-1] == pairs[value[0]]:
+        value = value[1:-1].strip()
+    return value
+
+
 def _not_found():
     return jsonify({"error": "not_found"}), 404
 
@@ -515,10 +537,10 @@ def coach_hint(session_id):
             'Alex said: "%s"\nDana replied: "%s"\n\nWhat is your coaching tip for Alex?'
             % (last_user, last_counterpart)
         )
-        hint = _fireworks_text(
+        hint = _direct_utterance(_fireworks_text(
             COACH_SYSTEM_PROMPT, user_content,
             max_tokens=512, temperature=0.2, reasoning_effort="low",
-        )
+        ))
         if not hint:
             hint = COACH_HINTS_FALLBACK[(turn_number - 1) % len(COACH_HINTS_FALLBACK)]
         return jsonify({"hint": hint}), 200

@@ -47,11 +47,30 @@ def health():
     sha = get_git_sha()
     return jsonify({"status": "ok", "version": sha})
 
+DEMO_MODE_BANNER = (
+    '<p data-testid="mode-label" class="mode-banner">'
+    '<span class="mode-dot"></span> OFFLINE MODE &mdash; deterministic stand-in. '
+    'No live or paid calls.</p>'
+)
+DEMO_FALLBACK_NOTE = (
+    '<p id="demo-mode-note" role="note" style="color:#9baab8;font-size:10px;'
+    'margin:0 0 12px">Stand-in avatars. Audio uses browser narration, '
+    'not Napster speech.</p>'
+)
+
+
 @app.route('/')
 def index():
+    provisioned = demo_provisioned()
     html = PAGE.replace(
         "__DEMO_PROVISIONED_JSON__",
-        "true" if demo_provisioned() else "false",
+        "true" if provisioned else "false",
+    ).replace(
+        "__DEMO_MODE_BANNER__",
+        "" if provisioned else DEMO_MODE_BANNER,
+    ).replace(
+        "__DEMO_DISCLOSURE_BLOCK__",
+        "" if provisioned else DEMO_FALLBACK_NOTE,
     )
     return Response(html, mimetype='text/html')
 

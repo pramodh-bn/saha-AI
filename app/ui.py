@@ -297,24 +297,26 @@ p{margin:.4rem 0}
 </div>
 
 <main class="main-content">
+  <div id="role-copy" style="display:flex;gap:18px;flex-wrap:wrap;font-size:10px;color:#9baab8;margin-bottom:10px">
+    <span>YOU are Alex, the candidate: get more money</span>
+    <span>Dana, the employer: wants to pay less</span>
+  </div>
 
 <!-- ========= LOBBY ========= -->
 <section id="landing" class="lobby screen-enter">
-  <p data-testid="mode-label" class="mode-banner">
-    <span class="mode-dot"></span> OFFLINE MODE &mdash; deterministic stand-in. No live or paid calls.
-  </p>
+  __DEMO_MODE_BANNER__
   <div class="eyebrow"><span class="eyebrow-line"></span> THE CONVERSATION, BEFORE THE CONVERSATION</div>
   <h1>Find your voice.<br><span>Own the moment.</span></h1>
   <p class="lobby-copy">Watch Alex navigate a salary negotiation, then step in and make it yours.</p>
   <div class="people-row">
     <article class="person-card">
       <div class="avatar-frame"><span class="avatar-initials" aria-hidden="true">A</span><span class="avatar-live"><span></span> CANDIDATE</span></div>
-      <div class="person-info"><div><h2>Alex</h2><p>Your body-double</p></div><span class="person-number">01</span></div>
+      <div class="person-info"><div><h2>Alex</h2><p>YOU, the candidate</p></div><span class="person-number">01</span></div>
     </article>
     <div class="versus-mark">&amp;</div>
     <article class="person-card">
       <div class="avatar-frame" style="background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"><span class="avatar-initials" style="color:rgba(180,160,230,.4)">D</span><span class="avatar-live"><span></span> HIRING MANAGER</span></div>
-      <div class="person-info"><div><h2>Dana</h2><p>Hiring manager</p></div><span class="person-number">02</span></div>
+      <div class="person-info"><div><h2>Dana</h2><p>Employer</p></div><span class="person-number">02</span></div>
     </article>
   </div>
   <button data-testid="start-demo" id="start-demo" class="primary-button lobby-cta">Watch the demo &#8594;</button>
@@ -333,10 +335,7 @@ p{margin:.4rem 0}
       <div class="round-chip"><span></span> DEMO IN PROGRESS</div>
     </div>
   </div>
-  <p id="demo-mode-note" style="color:#9baab8;font-size:10px;margin:0 0 12px">
-    <strong style="color:#7ad5c6">Live Napster avatars: visual only.</strong>
-    Audio is browser narration, not Napster speech.
-  </p>
+  __DEMO_DISCLOSURE_BLOCK__
   <div class="demo-grid">
     <div class="demo-person">
       <iframe id="alex-avatar-frame" data-testid="alex-avatar-frame" src="/avatar-frame?agent=alex" allow="autoplay; microphone; camera" title="Alex live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(45,80,100,.4),rgba(20,35,55,.8))"></iframe>
@@ -348,7 +347,7 @@ p{margin:.4rem 0}
     </div>
     <div class="demo-person">
       <iframe id="dana-avatar-frame" data-testid="dana-avatar-frame" src="/avatar-frame?agent=dana" allow="autoplay; microphone; camera" title="Dana live avatar" style="width:100%;aspect-ratio:.88/1;border:none;border-radius:10px;background:linear-gradient(145deg,rgba(80,55,120,.4),rgba(30,20,55,.8))"></iframe>
-      <div class="demo-person-label"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Hiring manager</small></div></div>
+      <div class="demo-person-label"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Employer</small></div></div>
     </div>
   </div>
   <div id="demo-narration-fallback" hidden style="margin:12px 0;padding:10px 12px;border:1px solid rgba(229,183,104,.35);border-radius:10px;background:rgba(64,54,34,.55);color:#f0d9b5;font-size:11px">
@@ -393,7 +392,7 @@ p{margin:.4rem 0}
     <!-- Left: Dana's avatar -->
     <article data-testid="dana-avatar" class="practice-card" id="dana-col">
       <div class="practice-card-top">
-        <div class="participant-title"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Hiring manager</small></div></div>
+        <div class="participant-title"><span class="speaker-mark dana-mark">D</span><div><strong>Dana</strong><small>Employer</small></div></div>
         <span class="speaking-tag"><span></span> LISTENING</span>
       </div>
       <div class="practice-avatar">
@@ -445,39 +444,33 @@ p{margin:.4rem 0}
       <div id="transcript" aria-live="polite" style="margin-top:10px;font-size:11px;max-height:220px;overflow-y:auto"></div>
     </article>
 
-    <!-- Right: Alex body-double -->
+    <!-- Right: YOU, beside the user camera -->
     <article data-testid="alex-avatar" class="practice-card reference-card" id="alex-col">
       <div class="practice-card-top">
-        <div class="participant-title"><span class="speaker-mark alex-mark">A</span><div><strong>Alex</strong><small>Your reference</small></div></div>
-        <span class="reference-tag">REFERENCE</span>
+        <div class="participant-title"><span class="speaker-mark alex-mark">A</span><div><strong>YOU</strong><small>Alex, the candidate</small></div></div>
+        <span class="reference-tag">YOU</span>
       </div>
       <div class="practice-avatar reference-avatar">
         <div class="avatar-frame avatar-compact"><span class="avatar-initials" aria-hidden="true">A</span><span class="avatar-live"><span></span> ALEX</span></div>
-      </div>
-      <div class="reference-caption">
-        <span class="caption-label">ALEX MIGHT SAY</span>
-        <p id="alex-caption">&ldquo;Thank you. Could you share how you arrived at that base range?&rdquo;</p>
       </div>
     </article>
 
   </div><!-- /practice-grid -->
 
-  <!-- Coach Alex: real-time hints for the practice attempt -->
-  <aside id="coach-alex" class="coach-panel" aria-live="polite">
-    <div class="coach-panel-head">
-      <span class="speaker-mark alex-mark">A</span>
-      <div><strong>Coach Alex</strong><small>Real-time tips</small></div>
-    </div>
-    <div id="coach-hints" class="coach-hints">
-      <p class="coach-placeholder" id="coach-placeholder">Alex is watching&hellip;</p>
-    </div>
-  </aside>
-
-  <!-- Coach whisper panel -->
-  <aside id="whisper-panel" class="whisper-panel" hidden aria-live="polite">
+  <aside id="practice-suggestion" class="whisper-panel private-suggestion" aria-live="polite">
     <div class="whisper-icon">&#10024;</div>
     <div class="whisper-copy">
-      <span>YOUR COACH, QUIETLY</span>
+      <span>Words you could say (Dana hasn't heard these)</span>
+      <p>Your next line will appear here.</p>
+    </div>
+  </aside>
+  <div id="coach-hints" class="coach-hints" hidden></div>
+
+  <!-- Private suggestion action surface -->
+  <aside id="whisper-panel" class="whisper-panel private-suggestion" hidden aria-live="polite">
+    <div class="whisper-icon">&#10024;</div>
+    <div class="whisper-copy">
+      <span>Words you could say (Dana hasn't heard these)</span>
       <p id="whisper-text"></p>
     </div>
     <button class="whisper-dismiss" id="whisper-dismiss" aria-label="Dismiss coaching tip">&times;</button>
@@ -1689,14 +1682,15 @@ function showWhisper(suggestion, originalText) {
   whisperPending = { suggestion, originalText };
   $("whisper-text").textContent = suggestion;
   $("whisper-panel").hidden = false;
-  // Mirror coach suggestion into Alex reference column
-  const alexCaption = $("alex-caption");
-  if (alexCaption) alexCaption.textContent = "“" + suggestion + "”";
+  const idle = $("practice-suggestion");
+  if (idle) idle.hidden = true;
 }
 
 function hideWhisper() {
   whisperPending = null;
   $("whisper-panel").hidden = true;
+  const idle = $("practice-suggestion");
+  if (idle) idle.hidden = false;
 }
 
 $("whisper-dismiss").addEventListener("click", () => {
@@ -2166,7 +2160,7 @@ $("send-utterance").addEventListener("click", async () => {
   await doSendUtterance(text);
 });
 
-// ---- Coach Alex hints + auto-debrief (Stage 15) ----
+// ---- Private coach hints + auto-debrief (Stage 15) ----
 function coachHintsBox() { return $("coach-hints"); }
 
 function showCoachThinking(text) {

@@ -17,7 +17,7 @@ Saha AI coordinates four specialized AI roles across demo and practice so every 
 | **Demo Alex** | Candidate body double | Napster Companion API — Puppeteer (`demo` credentials) | Speaks six scripted candidate lines in an isolated iframe (`muteMic()` enforced) to model anchoring, discovery, and trade-offs. |
 | **Demo Dana** | Hiring manager (demo) | Napster Companion API — Puppeteer (`demo` credentials) | Delivers six paired hiring-manager replies in a second isolated iframe, serialized turn-by-turn with Demo Alex. |
 | **Practice Dana** | Hiring manager (live practice) | Napster Companion API — Conversation (`practice` credentials) | Connects on explicit user opt-in (**Connect Dana**) for live voice/video and typed rehearsal over WebRTC; falls back to Fireworks AI or a deterministic stand-in in text-only mode. |
-| **Coach Alex** | Negotiation coach & debrief | Fireworks AI (server-side) | Watches the practice session to deliver pre-send/live whisper nudges, post-exchange coaching tips, a coach summary, and a structured end-of-session debrief, with deterministic offline fallbacks. |
+| **Coach** | Negotiation coach & debrief | Fireworks AI (server-side) | Watches the practice session to deliver pre-send/live whisper nudges, post-exchange coaching tips, a coach summary, and a structured end-of-session debrief, with deterministic offline fallbacks. |
 
 Demo and practice Napster credentials are strictly purpose-isolated (`purpose: "demo"` vs. `purpose: "practice"`) and never cross.
 
@@ -30,7 +30,7 @@ Demo and practice Napster credentials are strictly purpose-isolated (`purpose: "
    - When all demo Napster credentials are configured, both avatars connect in speak-only Puppeteer mode (`muteMic()`), and the parent orchestrates serialized `talk` commands (`split: false`) across six paired exchanges. Each transcript line reveals on matching `started`, waits for `ended`, and pauses 650 ms before the next speaker.
    - When demo Napster credentials are not configured, the demo runs using browser `SpeechSynthesis` narration with a toggle (`Narration on` / `Narration off`) and explicit retry, continue, or skip controls if speech is paused or unsupported.
 3. **Take Alex's Seat** — Cancels any active demo line, disconnects both demo iframe SDKs, awaits client teardown confirmation, and issues one attested server-side `DELETE /api/rehearsal/sessions/{id}/napster-session` before advancing the session to practice. If teardown fails, practice does not start and the user can retry cleanup.
-4. **Practice (3-Column Workspace)** — Places **Dana** on the left, **You** (optional local webcam, microphone check, text input, and live transcript) in the center, **Alex** (reference prompt) on the right, and **Coach Alex** + the quiet whisper bar below:
+4. **Practice (3-Column Workspace)** — Places **Dana** on the left, **You** (optional local webcam, microphone check, text input, and live transcript) in the center, **Alex** (reference prompt) on the right, and **Coach** + the quiet whisper bar below:
    - **Live avatar opt-in:** Clicking **Connect Dana** records explicit `rehearsal` and `avatar` consent, allocates a single Practice Dana WebRTC session with a single-attempt in-flight guard, and transitions cleanly between `Connecting Dana…`, `Dana connected`, and `Dana is not connected` with **Try again** on failure.
    - **Live voice & typed transcript:** When Practice Dana is connected, spoken utterances and typed `send_message` turns are reconciled from finalized SDK `message_received` events and recorded idempotently via `POST /api/rehearsal/sessions/{id}/transcript-record` without duplicating turns or exposing raw provider frames.
    - **Text-only practice:** Without a live avatar connection, typed utterances go to `POST /api/rehearsal/sessions/{id}/practice`, where Fireworks AI (or the deterministic fallback) generates Dana's reply while tracking discovery of Dana's hidden budget and sign-on constraint.
@@ -80,7 +80,7 @@ Flask Backend (app/main.py)
 |---|---|---|---|
 | **Two-avatar scripted demo** | Live WebRTC video/voice for Demo Alex & Demo Dana via Puppeteer `talk` commands (`split: false`) | — | Two-iframe isolation, serialized turn timing, browser `SpeechSynthesis` fallback, attested teardown |
 | **Live practice counterpart** | Practice Dana real-time WebRTC Conversation avatar (voice, video, and typed input) | Text-mode Dana replies when live avatar is not connected | Session state, hidden-need probe tracking, idempotent `/transcript-record`, deterministic fallback |
-| **Real-time coaching & debrief** | — | Coach Alex whispers (`/coach-whisper`), post-exchange hints (`/coach-hint`), structured 6-turn debrief (`/debrief`) | Reasoning-content stripping, truncation guard, deterministic local hint & debrief fallbacks |
+| **Real-time coaching & debrief** | — | Coach whispers (`/coach-whisper`), post-exchange hints (`/coach-hint`), structured 6-turn debrief (`/debrief`) | Reasoning-content stripping, truncation guard, deterministic local hint & debrief fallbacks |
 | **Safety, consent & evidence** | Platform-level moderation; WebRTC token issuance | — | Six-scope consent gates, synthetic persona compiler, A2 authority refusals, append-only evidence log, cleanup receipts |
 
 ### Vendored Web SDK Provenance
@@ -135,7 +135,7 @@ Long-lived Napster and Fireworks API keys are read server-side at request time a
 | `NAPSTER_AGENT_ID` | Practice | Live Practice Dana | Napster agent ID for **Practice Dana**. |
 | `NAPSTER_ALEX_AGENT_ID` | Practice (optional) | Legacy/fallback Alex slot | Optional Napster agent ID for Alex when demo credentials are not provisioned. |
 | `NAPSTER_BASE_URL` | Napster (optional) | Custom origin / test fake | Overrides the Napster API origin (defaults to `https://companion-api.napster.com`; loopback HTTP allowed for local test fakes). |
-| `FIREWORKS_API_KEY` | Coach & Text Practice | Live Fireworks AI | Server-side Fireworks API key for Coach Alex whispers, hints, debrief, and text-mode Dana replies. |
+| `FIREWORKS_API_KEY` | Coach & Text Practice | Live Fireworks AI | Server-side Fireworks API key for Coach whispers, hints, debrief, and text-mode Dana replies. |
 | `FIREWORKS_MODEL` | Coach & Text Practice (optional) | Model selection | Overrides the Fireworks model ID (defaults to `accounts/fireworks/models/deepseek-v4p1-flash-1017`). |
 | `FIREWORKS_BASE_URL` | Coach & Text Practice (optional) | Custom origin / test fake | Overrides the Fireworks API origin (defaults to `https://api.fireworks.ai`; loopback HTTP allowed for local test fakes). |
 | `BUILD_SHA` | Operational (optional) | Health metadata | Explicit version SHA returned by `GET /health` when `.git` is absent. |

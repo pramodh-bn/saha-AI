@@ -17,6 +17,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import urllib.parse
 
 from flask import Blueprint, jsonify, request
@@ -191,9 +192,30 @@ def _log_metadata(status, data, note):
     )
 
 
+def _direct_utterance(text):
+    """Return only the candidate words, stripping common coach meta labels."""
+    if not isinstance(text, str):
+        return ""
+    value = " ".join(text.strip().split())
+    prefix = re.compile(
+        r"^\s*(?:suggestion|try saying|try responding|if they deflect,?\s*say|"
+        r"alex should|consider|good start)\b[\s:,\-\u2013\u2014]*",
+        re.IGNORECASE,
+    )
+    for _ in range(4):
+        stripped = prefix.sub("", value).strip()
+        if stripped == value:
+            break
+        value = stripped
+    pairs = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
+    while len(value) >= 2 and value[0] in pairs and value[-1] == pairs[value[0]]:
+        value = value[1:-1].strip()
+    return value
+
+
 def _local_fallback(turn_number):
     index = (max(1, turn_number) - 1) % len(COACH_HINTS_FALLBACK)
-    return COACH_HINTS_FALLBACK[index]
+    return _direct_utterance(COACH_HINTS_FALLBACK[index])
 
 
 @bp.route("/sessions/<session_id>/coach-whisper", methods=["POST"])
@@ -248,7 +270,7 @@ def coach_whisper(session_id):
         _log_metadata(status, data, "coach_upstream_unavailable")
         return jsonify({"status": "unavailable", "error": "coach_unavailable"}), 502
 
-    suggestion = _suggestion_from(data)
+    suggestion = _direct_utterance(_suggestion_from(data))
     if not suggestion or _finish_reason(data) == "length":
         # HTTP success with no usable final answer (reasoning-only, empty, or
         # truncated). Keep text practice alive with the deterministic fallback.
