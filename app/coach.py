@@ -33,9 +33,10 @@ COACH_MAX_TOKENS = 512
 COACH_TEMPERATURE = 0.2
 COACH_REASONING_EFFORT = "low"
 COACH_SYSTEM_PROMPT = (
-    "You are a discreet negotiation coach whispering to a job candidate during "
-    "a live practice call. Suggest one concrete thing they can say or ask next. "
-    "Be brief and specific."
+    "You are a negotiation coach for a job candidate in a live salary call. "
+    "Reply with only the exact words the candidate should say next, in the "
+    "first person, to the employer. No introduction, no quotation marks, "
+    "no advice"
 )
 
 LOGGER = logging.getLogger("sahai.coach")
@@ -199,15 +200,33 @@ def _direct_utterance(text):
     value = " ".join(text.strip().split())
     prefix = re.compile(
         r"^\s*(?:suggestion|try saying|try responding|if they deflect,?\s*say|"
-        r"alex should|consider|good start)\b[\s:,\-\u2013\u2014]*",
+        r"alex should|consider|good start|here(?:'s| is) what you could say|"
+        r"you (?:could|might|should) say|say|reply|answer)"
+        r"\b[\s:,\-\u2013\u2014]*",
         re.IGNORECASE,
     )
-    for _ in range(4):
+    for _ in range(5):
         stripped = prefix.sub("", value).strip()
         if stripped == value:
             break
         value = stripped
     pairs = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
+    for _ in range(3):
+        if len(value) >= 2 and value[0] in pairs:
+            end = value.find(pairs[value[0]], 1)
+            if end > 1:
+                value = value[1:end].strip()
+                continue
+        break
+    value = re.sub(
+        r"\s+(?:also|and|then)\s*,?\s*(?:you|we)\s+"
+        r"(?:should|could|might|need to).*$",
+        "", value, flags=re.IGNORECASE,
+    ).strip()
+    value = re.sub(
+        r"\s+(?:also|and)\s*,?\s*(?:pause|wait|consider).*$",
+        "", value, flags=re.IGNORECASE,
+    ).strip()
     while len(value) >= 2 and value[0] in pairs and value[-1] == pairs[value[0]]:
         value = value[1:-1].strip()
     return value

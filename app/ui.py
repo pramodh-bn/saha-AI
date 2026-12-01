@@ -122,6 +122,7 @@ p{margin:.4rem 0}
 /* ---- practice screen (3-column) ---- */
 .practice-heading{margin-bottom:20px}
 .practice-grid{display:grid;grid-template-columns:1fr 1.18fr 1fr;gap:13px;align-items:stretch}
+.practice-suggestion-card{max-width:none;margin:0;width:100%;align-self:stretch}
 .coach-panel{margin-top:13px;border:1px solid rgba(178,201,214,.14);border-radius:14px;background:rgba(17,28,45,.82);padding:12px}
 .coach-panel-head{display:flex;align-items:center;gap:9px;margin-bottom:8px}
 .coach-panel-head strong{display:block;font-size:12px}
@@ -252,7 +253,7 @@ p{margin:.4rem 0}
   .practice-grid{grid-template-columns:1fr;gap:11px}
   .camera-stage{height:210px}
   .review-layout{grid-template-columns:1fr}
-  .whisper-panel{position:fixed;z-index:5;bottom:15px;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:540px;margin:0;grid-template-columns:35px 1fr;padding:14px;box-shadow:0 16px 60px rgba(0,0,0,.5)}
+  .whisper-panel{position:relative;bottom:auto;left:auto;transform:none;width:100%;max-width:none;margin:0;grid-template-columns:35px 1fr;padding:14px;box-shadow:none}
   .whisper-actions{grid-column:2}
 }
 @media(max-width:420px){
@@ -444,41 +445,23 @@ p{margin:.4rem 0}
       <div id="transcript" aria-live="polite" style="margin-top:10px;font-size:11px;max-height:220px;overflow-y:auto"></div>
     </article>
 
-    <!-- Right: YOU, beside the user camera -->
-    <article data-testid="alex-avatar" class="practice-card reference-card" id="alex-col">
-      <div class="practice-card-top">
-        <div class="participant-title"><span class="speaker-mark alex-mark">A</span><div><strong>YOU</strong><small>Alex, the candidate</small></div></div>
-        <span class="reference-tag">YOU</span>
+    <!-- Right: the single private suggestion column -->
+    <aside id="whisper-panel" class="whisper-panel private-suggestion practice-suggestion-card" aria-live="polite">
+      <div class="whisper-icon">&#10024;</div>
+      <div class="whisper-copy">
+        <span>Words you could say (Dana hasn't heard these)</span>
+        <p id="whisper-idle">Your next line will appear here.</p>
+        <p id="whisper-text"></p>
       </div>
-      <div class="practice-avatar reference-avatar">
-        <div class="avatar-frame avatar-compact"><span class="avatar-initials" aria-hidden="true">A</span><span class="avatar-live"><span></span> ALEX</span></div>
+      <button class="whisper-dismiss" id="whisper-dismiss" aria-label="Dismiss coaching tip" hidden>&times;</button>
+      <div class="whisper-actions" id="whisper-actions" hidden>
+        <button class="use-tip" id="whisper-use">&#10003; Use this</button>
+        <button class="send-own" id="whisper-send-mine">Send mine</button>
       </div>
-    </article>
+    </aside>
 
   </div><!-- /practice-grid -->
-
-  <aside id="practice-suggestion" class="whisper-panel private-suggestion" aria-live="polite">
-    <div class="whisper-icon">&#10024;</div>
-    <div class="whisper-copy">
-      <span>Words you could say (Dana hasn't heard these)</span>
-      <p>Your next line will appear here.</p>
-    </div>
-  </aside>
   <div id="coach-hints" class="coach-hints" hidden></div>
-
-  <!-- Private suggestion action surface -->
-  <aside id="whisper-panel" class="whisper-panel private-suggestion" hidden aria-live="polite">
-    <div class="whisper-icon">&#10024;</div>
-    <div class="whisper-copy">
-      <span>Words you could say (Dana hasn't heard these)</span>
-      <p id="whisper-text"></p>
-    </div>
-    <button class="whisper-dismiss" id="whisper-dismiss" aria-label="Dismiss coaching tip">&times;</button>
-    <div class="whisper-actions">
-      <button class="use-tip" id="whisper-use">&#10003; Use this</button>
-      <button class="send-own" id="whisper-send-mine">Send mine</button>
-    </div>
-  </aside>
 
   <div class="practice-bottom">
     <span><span class="session-dot"></span> Practice is private</span>
@@ -1679,18 +1662,26 @@ async function fetchWhisper(utterance) {
 }
 
 function showWhisper(suggestion, originalText) {
+  if (whisperPending) return;
   whisperPending = { suggestion, originalText };
   $("whisper-text").textContent = suggestion;
-  $("whisper-panel").hidden = false;
-  const idle = $("practice-suggestion");
+  const idle = $("whisper-idle");
   if (idle) idle.hidden = true;
+  const actions = $("whisper-actions");
+  if (actions) actions.hidden = false;
+  const dismiss = $("whisper-dismiss");
+  if (dismiss) dismiss.hidden = false;
 }
 
 function hideWhisper() {
   whisperPending = null;
-  $("whisper-panel").hidden = true;
-  const idle = $("practice-suggestion");
+  $("whisper-text").textContent = "";
+  const idle = $("whisper-idle");
   if (idle) idle.hidden = false;
+  const actions = $("whisper-actions");
+  if (actions) actions.hidden = true;
+  const dismiss = $("whisper-dismiss");
+  if (dismiss) dismiss.hidden = true;
 }
 
 $("whisper-dismiss").addEventListener("click", () => {
@@ -1824,7 +1815,6 @@ function resetLivePracticeState() {
   livePracticeBufferedAssistant = null;
   closeLiveTurn();
   hideTypedPracticeFallback();
-  hideWhisper();
   prevAccepted = false;
   renderTranscript([]);
   setTurnCount(0);
