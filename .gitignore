@@ -1,21 +1,25 @@
+# Local credentials and environment files
+/.secrets/
+/sahai-lite.env
 .env
 .env.*
 !.env.example
-node_modules/
-.venv/
+!.env.sample
+!.env.template
+
+# Python bytecode, virtual environments, and caches
 __pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
 .pytest_cache/
-playwright-report/
-test-results/
-*.trace.zip
-*.webm
-*.mp4
-*.wav
-*.mp3
-*.png
-*.jpg
-*.jpeg
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local logs and OS artifacts
+*.log
 .DS_Store
-artifacts/local-secrets/
-factory/state.json
-runs/
+Thumbs.db
